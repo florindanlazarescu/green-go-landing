@@ -23,11 +23,42 @@
         [8, '/poze/optimized/waycup-logo.jpg'],
     ]);
 
-    const createMerchantCard = (merchant) => {
+    const timeInSeconds = (time) => {
+        const [hours, minutes, seconds = 0] = time.split(':').map(Number);
+        return hours * 3600 + minutes * 60 + seconds;
+    };
+    const isValidTime = time => typeof time === 'string' &&
+        /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?$/.test(time);
+
+    const currentBucharestTime = () => {
+        const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Europe/Bucharest',
+            weekday: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hourCycle: 'h23'
+        }).formatToParts(new Date()).map(part => [part.type, part.value]));
+        return {
+            day: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(parts.weekday),
+            seconds: timeInSeconds(`${parts.hour}:${parts.minute}:${parts.second}`)
+        };
+    };
+
+    const isClosed = (merchant, now) => merchant.isTempClosed ||
+        (merchant.openingHours.length > 0 && !merchant.openingHours.some(hours =>
+            hours.dayOfWeek === now.day &&
+            now.seconds >= timeInSeconds(hours.openTime) &&
+            now.seconds < timeInSeconds(hours.closeTime)
+        ));
+
+    const createMerchantCard = (merchant, now) => {
+        const comingSoon = merchant.isComingSoon;
+        const closed = isClosed(merchant, now);
         // Pe pagina de lansare cardurile nu au link: aplicația nu se folosește înainte de lansare.
-        const card = document.createElement(isLaunch ? 'div' : 'a');
-        card.className = isLaunch ? 'tile' : 'logo-item active';
-        if (!isLaunch) {
+        const card = document.createElement(isLaunch || comingSoon ? 'div' : 'a');
+        card.className = isLaunch ? 'tile' : (comingSoon ? 'logo-item' : 'logo-item active');
+        if (!isLaunch && !comingSoon) {
             card.href = `https://app.green-go.ro/merchant/menu?id=${encodeURIComponent(merchant.id)}`;
             card.target = '_blank';
             card.rel = 'noopener noreferrer';
@@ -62,10 +93,10 @@
         name.textContent = merchantNameOverrides.get(merchant.id) ?? merchant.name;
         if (!isLaunch) card.appendChild(imageContainer);
         card.appendChild(name);
-        if (merchant.isTempClosed || isLaunch) {
+        if (comingSoon || closed || isLaunch) {
             const badge = document.createElement('span');
-            badge.className = isLaunch ? (merchant.isTempClosed ? 'st soon' : 'st') : 'soon-badge';
-            badge.textContent = merchant.isTempClosed ? 'În curând' : 'Partener GreenGO';
+            badge.className = isLaunch ? (comingSoon || closed ? 'st soon' : 'st') : 'soon-badge';
+            badge.textContent = comingSoon ? 'În curând' : (closed ? 'Închis' : 'Partener GreenGO');
             card.appendChild(badge);
         }
         return card;
@@ -94,18 +125,27 @@
                 Number.isFinite(merchant.id) &&
                 typeof merchant.name === 'string' &&
                 typeof merchant.isTempClosed === 'boolean' &&
+                typeof merchant.isComingSoon === 'boolean' &&
+                Array.isArray(merchant.openingHours) &&
+                merchant.openingHours.every(hours =>
+                    hours !== null &&
+                    Number.isInteger(hours.dayOfWeek) &&
+                    hours.dayOfWeek >= 0 && hours.dayOfWeek <= 6 &&
+                    isValidTime(hours.openTime) && isValidTime(hours.closeTime)
+                ) &&
                 (merchant.image == null || typeof merchant.image === 'string')
             )) {
                 throw new Error('Invalid merchants response');
             }
 
-            const activeMerchants = data.merchants.filter(merchant => !merchant.isTempClosed);
-            const upcomingMerchants = data.merchants.filter(merchant => merchant.isTempClosed);
+            const activeMerchants = data.merchants.filter(merchant => !merchant.isComingSoon);
+            const upcomingMerchants = data.merchants.filter(merchant => merchant.isComingSoon);
             const priorityOf = merchant => activeMerchantPriority.get(merchant.id) ?? activeMerchantPriority.size;
             activeMerchants.sort((left, right) => priorityOf(left) - priorityOf(right));
 
             const orderedMerchants = [...activeMerchants, ...upcomingMerchants];
-            merchantList.replaceChildren(...orderedMerchants.map(createMerchantCard));
+            const now = currentBucharestTime();
+            merchantList.replaceChildren(...orderedMerchants.map(merchant => createMerchantCard(merchant, now)));
             if (merchantCount) {
                 merchantCount.textContent = String(activeMerchants.length);
             }
