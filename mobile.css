@@ -244,8 +244,7 @@ h2 {
 
 /* ===== TOUCH TARGETS ===== */
 .nav-links a,
-.links-column a,
-.social-links a {
+.links-column a {
     min-height: 44px;
     display: flex;
     align-items: center;

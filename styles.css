@@ -956,33 +956,45 @@ footer {
     color: #fff;
 }
 
-.social-links {
+.social-handle {
     margin-top: 1.5rem;
+    margin-bottom: 12px;
+    color: #fff;
+    font-weight: 700;
+}
+
+.social-links {
     display: flex;
-    gap: 1.2rem;
+    flex-wrap: wrap;
+    gap: 10px;
+    list-style: none;
 }
 
 .social-links a {
-    color: rgba(255,255,255,0.7);
-    text-decoration: none;
-    font-size: 0.9rem;
-    font-weight: 500;
-    transition: color 0.3s ease;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, .08);
+    color: #fff;
+    transition: background-color .2s;
 }
 
-.social-links a:hover {
-    color: var(--primary-green);
+.social-links a:hover,
+.social-links a:focus-visible {
+    background: rgba(255, 255, 255, .16);
+}
+
+.social-links a:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
 }
 
 .social-links svg {
-    width: 24px;
-    height: 24px;
-    stroke: rgba(255,255,255,0.7);
-    transition: stroke 0.3s ease;
-}
-
-.social-links a:hover svg {
-    stroke: var(--primary-green);
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
 }
 
 .footer-links-grid {
