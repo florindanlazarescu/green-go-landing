@@ -126,7 +126,9 @@ document.addEventListener('DOMContentLoaded', () => {
         merchantName.textContent = promotion.merchantName;
         const targets = document.createElement('p');
         targets.className = 'promo-name';
-        targets.textContent = promotion.targets.join(', ');
+        targets.textContent = promotion.scope === 'ALL' ? 'Toate produsele' :
+            (promotion.targetNames?.length ? promotion.targetNames.join(', ') :
+                (promotion.scope === 'CATEGORY' ? promotion.targets.join(', ') : promotion.name));
         info.append(merchantName, targets);
         link.append(discount, info);
         slide.appendChild(link);
@@ -147,7 +149,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 typeof promotion.merchantName === 'string' &&
                 Number.isFinite(promotion.discountPercent) &&
                 Array.isArray(promotion.targets) &&
-                promotion.targets.every(target => typeof target === 'string')
+                promotion.targets.every(target => typeof target === 'string') &&
+                ['ALL', 'CATEGORY', 'ITEM'].includes(promotion.scope) &&
+                typeof promotion.name === 'string' &&
+                (promotion.targetNames === undefined ||
+                    (Array.isArray(promotion.targetNames) &&
+                        promotion.targetNames.every(target => typeof target === 'string')))
             )) {
                 throw new Error('Invalid promotions response');
             }
