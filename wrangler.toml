@@ -36,16 +36,13 @@ zone_name = "green-go.ro"
 # ── Staging (staging branch → npx wrangler deploy --env staging) ──────────────
 [env.staging]
 name = "production-worker-staging"
+# The launch waitlist is not available on staging.
+d1_databases = []
 
 [env.staging.vars]
 APP_BASE_URL = "https://delivery-staging.green-go.ro"
 LAUNCH_AT = "2026-12-04T00:00:00+02:00"
 
-[[env.staging.d1_databases]]
-binding = "DB"
-database_name = "greengo-launch-waitlist-staging"
-
 [[env.staging.routes]]
 pattern = "staging.green-go.ro/*"
 zone_name = "green-go.ro"
-
