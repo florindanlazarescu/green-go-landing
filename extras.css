@@ -170,3 +170,6 @@
     .promo-swiper .swiper-pagination { bottom: 4px; }
     .hero-actions { display: flex; flex-direction: column; align-items: center; gap: 14px; }
 }
+
+/* Ancora pentru coduri QR: aduce butoanele de download in mijlocul ecranului */
+#get-app { scroll-margin-top: 40vh; }
