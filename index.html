@@ -407,5 +407,24 @@
     <script src="consent.js"></script>
     <script src="merchants.js"></script>
     <script src="main.js"></script>
+    <script>
+    /* Dupa incarcare, readuce pagina la #ancora (restaurantele si pozele muta layout-ul dupa salt) */
+    (function () {
+        var id = location.hash.slice(1);
+        if (!id) return;
+        var stop = false;
+        ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach(function (e) {
+            window.addEventListener(e, function () { stop = true; }, { passive: true, once: true });
+        });
+        function go() {
+            var el = document.getElementById(id);
+            if (el && !stop) el.scrollIntoView({ behavior: 'instant', block: 'start' });
+        }
+        window.addEventListener('load', function () {
+            go();
+            [400, 1000, 2000].forEach(function (t) { setTimeout(go, t); });
+        });
+    })();
+    </script>
 </body>
 </html>
