@@ -302,6 +302,186 @@ function launchRedirect(request, env, url) {
   });
 }
 
+/**
+ * ── Linkuri QR GreenGO ────────────────────────────────────────────────────────
+ * Linkul scurt de pe codul QR: green-go.ro/qr/<slug>  → redirect 302 către destinație.
+ * Destinația se poate schimba oricând din panou (green-go.ro/qr-admin/), fără să reprinți codurile.
+ * Slugul nu se mai schimbă după creare. Fiecare scanare e numărată în D1 (qr_scans).
+ *
+ * API (cheia = EXPORT_KEY, ca la waitlist; header "Authorization: Bearer <cheie>"):
+ *   GET   /api/qr/links                lista + scanări (total, 24h, 7 zile, ultima)
+ *   POST  /api/qr/links                {name, slug, destination, active}
+ *   PATCH /api/qr/links/<slug>         {name?, destination?, active?}
+ *   GET   /api/qr/links/<slug>/daily   scanări pe zile, ultimele 30 de zile
+ */
+const QR_DEFAULT_DESTINATION = 'https://www.green-go.ro/#download';
+const QR_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+const QR_BOT_RE = /bot|crawl|spider|preview|facebookexternalhit|whatsapp|slack|telegram|discord|curl|wget|headless/i;
+let qrSchemaReady = false;
+
+async function ensureQrTables(db) {
+  if (qrSchemaReady) return;
+  await db.batch([
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS qr_links (
+         slug TEXT PRIMARY KEY,
+         name TEXT NOT NULL,
+         destination TEXT NOT NULL,
+         active INTEGER NOT NULL DEFAULT 1,
+         created_at TEXT NOT NULL DEFAULT (datetime('now'))
+       )`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS qr_scans (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         slug TEXT NOT NULL,
+         country TEXT,
+         created_at TEXT NOT NULL DEFAULT (datetime('now'))
+       )`
+    ),
+    db.prepare('CREATE INDEX IF NOT EXISTS qr_scans_slug_time ON qr_scans (slug, created_at)'),
+  ]);
+  qrSchemaReady = true;
+}
+
+function qrCleanDestination(value) {
+  const raw = String(value || '').trim();
+  if (!raw || raw.length > 2000) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function qrTarget(destination, slug) {
+  const u = new URL(destination);
+  if (u.hostname === 'green-go.ro' || u.hostname.endsWith('.green-go.ro')) {
+    if (!u.searchParams.has('utm_source')) u.searchParams.set('utm_source', 'qr');
+    if (!u.searchParams.has('utm_medium')) u.searchParams.set('utm_medium', slug);
+    if (!u.searchParams.has('utm_campaign')) u.searchParams.set('utm_campaign', 'lansare');
+  }
+  return u.toString();
+}
+
+/** green-go.ro/qr/<slug> — returnează null dacă slugul nu există (cade pe 404 normal). */
+async function handleQrRedirect(request, env, ctx, url) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return null;
+  if (!env.DB) return null;
+  const slug = url.pathname.slice('/qr/'.length).replace(/\/+$/, '').toLowerCase();
+  if (!QR_SLUG_RE.test(slug)) return null;
+  try {
+    await ensureQrTables(env.DB);
+    const link = await env.DB.prepare('SELECT destination, active FROM qr_links WHERE slug = ?').bind(slug).first();
+    if (!link) return null;
+    // Link dezactivat: ducem vizitatorul pe pagina principală, la download.
+    const destination = link.active ? link.destination : QR_DEFAULT_DESTINATION;
+    if (link.active && request.method === 'GET' && !QR_BOT_RE.test(request.headers.get('user-agent') || '')) {
+      ctx.waitUntil(
+        env.DB.prepare('INSERT INTO qr_scans (slug, country) VALUES (?, ?)')
+          .bind(slug, request.headers.get('cf-ipcountry') || '')
+          .run()
+          .catch((e) => console.error('qr_scans', e))
+      );
+    }
+    return new Response(null, {
+      status: 302,
+      headers: { location: qrTarget(destination, slug), 'cache-control': 'no-store' },
+    });
+  } catch (e) {
+    console.error('qr redirect', e);
+    return Response.redirect(QR_DEFAULT_DESTINATION, 302);
+  }
+}
+
+async function readJson(request) {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+}
+
+async function handleQrApi(request, env, url) {
+  const denied = await waitlistAccessError(request, env);
+  if (denied) return denied;
+  const db = env.DB;
+  try {
+    await ensureQrTables(db);
+    const path = url.pathname.slice('/api/qr/links'.length).replace(/^\/|\/$/g, '');
+    const [slugPart, sub] = path.split('/');
+
+    if (!slugPart && request.method === 'GET') {
+      const { results } = await db
+        .prepare(
+          `SELECT l.slug, l.name, l.destination, l.active, l.created_at,
+                  COUNT(s.id) AS total,
+                  COALESCE(SUM(CASE WHEN s.created_at >= datetime('now', '-1 day') THEN 1 ELSE 0 END), 0) AS day1,
+                  COALESCE(SUM(CASE WHEN s.created_at >= datetime('now', '-7 days') THEN 1 ELSE 0 END), 0) AS week,
+                  MAX(s.created_at) AS last_scan
+           FROM qr_links l LEFT JOIN qr_scans s ON s.slug = l.slug
+           GROUP BY l.slug ORDER BY l.created_at DESC, l.slug`
+        )
+        .all();
+      return json({ ok: true, results });
+    }
+
+    if (!slugPart && request.method === 'POST') {
+      const body = await readJson(request);
+      if (!body) return json({ ok: false, error: 'invalid' }, 400);
+      const slug = String(body.slug || '').trim().toLowerCase();
+      const name = String(body.name || '').trim().slice(0, 80);
+      const destination = qrCleanDestination(body.destination || QR_DEFAULT_DESTINATION);
+      if (!QR_SLUG_RE.test(slug)) return json({ ok: false, error: 'slug' }, 400);
+      if (!name) return json({ ok: false, error: 'name' }, 400);
+      if (!destination) return json({ ok: false, error: 'destination' }, 400);
+      const exists = await db.prepare('SELECT 1 AS x FROM qr_links WHERE slug = ?').bind(slug).first();
+      if (exists) return json({ ok: false, error: 'exists' }, 409);
+      await db
+        .prepare('INSERT INTO qr_links (slug, name, destination, active) VALUES (?, ?, ?, ?)')
+        .bind(slug, name, destination, body.active === false ? 0 : 1)
+        .run();
+      return json({ ok: true, slug }, 201);
+    }
+
+    if (slugPart && !sub && request.method === 'PATCH') {
+      const slug = slugPart.toLowerCase();
+      const body = await readJson(request);
+      if (!body) return json({ ok: false, error: 'invalid' }, 400);
+      const current = await db.prepare('SELECT name, destination, active FROM qr_links WHERE slug = ?').bind(slug).first();
+      if (!current) return json({ ok: false, error: 'not_found' }, 404);
+      const name = body.name === undefined ? current.name : String(body.name).trim().slice(0, 80);
+      const destination = body.destination === undefined ? current.destination : qrCleanDestination(body.destination);
+      const active = body.active === undefined ? current.active : body.active ? 1 : 0;
+      if (!name) return json({ ok: false, error: 'name' }, 400);
+      if (!destination) return json({ ok: false, error: 'destination' }, 400);
+      await db
+        .prepare('UPDATE qr_links SET name = ?, destination = ?, active = ? WHERE slug = ?')
+        .bind(name, destination, active, slug)
+        .run();
+      return json({ ok: true });
+    }
+
+    if (slugPart && sub === 'daily' && request.method === 'GET') {
+      const { results } = await db
+        .prepare(
+          `SELECT date(created_at, '+2 hours') AS day, COUNT(*) AS scans
+           FROM qr_scans WHERE slug = ? AND created_at >= datetime('now', '-30 days')
+           GROUP BY day ORDER BY day`
+        )
+        .bind(slugPart.toLowerCase())
+        .all();
+      return json({ ok: true, results });
+    }
+
+    return json({ ok: false, error: 'method' }, 405);
+  } catch (e) {
+    console.error('qr api', e);
+    return json({ ok: false, error: 'db' }, 500);
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -315,6 +495,14 @@ export default {
     }
     if (url.pathname === '/api/waitlist/subscribers' && request.method === 'GET') {
       return handleSubscribers(request, env);
+    }
+
+    if (url.pathname === '/api/qr/links' || url.pathname.startsWith('/api/qr/links/')) {
+      return handleQrApi(request, env, url);
+    }
+    if (url.pathname.startsWith('/qr/')) {
+      const qr = await handleQrRedirect(request, env, ctx, url);
+      if (qr) return qr;
     }
 
     const redirect = launchRedirect(request, env, url);
