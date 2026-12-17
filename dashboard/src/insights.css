@@ -1,0 +1,52 @@
+/* Keep the unit and the coverage visible even when the legend wraps. */
+.chart-card .legend{flex-wrap:wrap;row-gap:6px}
+.chart-card #granularity{display:block;color:#546861;font-size:12px}
+.chart-card #granularity:empty{display:none}
+.chart-card .tooltip div{flex-wrap:wrap;gap:4px 12px}
+.chart-card .tooltip b{white-space:nowrap}
+.hour-summary{max-height:228px;overflow:auto;margin-top:12px}
+.hour-summary>div{display:grid;grid-template-columns:1fr .8fr 1fr;gap:8px;align-items:center;font-size:13px;border-bottom:1px solid var(--line);padding:11px 0}
+.hour-summary span:nth-child(2){color:var(--muted)}
+.hour-summary b{text-align:right}
+.heat .heat-row{grid-template-columns:42px repeat(var(--slots),minmax(0,1fr))}
+.heat-row .not-covered{display:grid;height:100%;place-content:center;background:repeating-linear-gradient(-45deg,#f6f7f6 0 3px,#e6ebe9 3px 4px);border-radius:5px}
+.heat-foot,.hourly p{overflow-wrap:anywhere}
+.hourbars .weekbar>div{background:#a3e3c5}
+.hourbars .weekbar.peak>div{background:#06704f}
+.hourbars .peak span,.hourbars .peak small{font-weight:800;color:#064f3b}
+.hourbars .peak small{text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:2px}
+@media(max-width:980px){
+  .heat .heat-row{grid-template-columns:30px repeat(var(--hours),minmax(21px,1fr))}
+}
+@media(max-width:540px){
+  .chart-card #granularity{margin:0;flex-basis:100%;font-size:11px}
+  .hour-summary>div{font-size:12px}
+}
+
+.day-cards,.day-sort{display:none}
+.sort-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#table .pagination button{min-width:36px;min-height:36px}
+@media screen and (max-width:780px){
+  #table .scroll{display:none}
+  .day-sort,.day-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .day-sort{margin-top:14px}
+  .day-sort label,.day-totals>span{font-size:12px;font-weight:600;color:#52675f}
+  .day-sort select{display:block;width:100%;min-height:40px;margin-top:4px;color:var(--ink)}
+  .day-cards{display:grid;margin-top:16px}
+  .day-card{border-top:1px solid var(--line)}
+  .day-card:last-child{border-bottom:1px solid var(--line)}
+  .day-card summary{display:block;cursor:pointer;list-style:none;padding:14px 0}
+  .day-card summary::-webkit-details-marker{display:none}
+  .day-card summary:focus-visible{outline:2px solid #229567;outline-offset:1px}
+  .day-top{display:flex;gap:8px;align-items:center;font-size:13px}
+  .day-top>span{margin-left:auto;color:#53645f;font-size:12px;white-space:nowrap}
+  .day-card[open] .day-top svg{transform:rotate(180deg)}
+  .day-totals{margin-top:8px}
+  .day-totals b{display:block;color:var(--ink);font-size:16px;letter-spacing:-.02em}
+  .day-totals>span:last-child b{color:var(--green)}
+  .day-card dl{background:#f5f8f6;padding:10px 12px;margin:0 0 14px;border-radius:10px;font-size:13px}
+  .day-card dl div{display:flex;justify-content:space-between;padding:4px 0}
+  .day-card dd{margin:0;font-weight:700}
+  #table .pagination{gap:8px;font-size:12px}
+  #table .pagination button{min-width:40px;min-height:40px}
+}

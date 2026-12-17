@@ -1,0 +1,26 @@
+# Date financiare locale
+/data/
+/demo.html
+/output/
+/tmp/
+/cloud/wrangler.toml
+/cloud/.env*
+/cloud/.dev.vars*
+*.tmp
+/index.html
+/screenshots/
+*.csv
+*.jsonl
+*.log
+*.pem
+*.key
+*.dpapi
+.env
+.env.*
+node_modules/
+.wrangler/
+.dev.vars*
+cloud/generated/
+cloud/public/
+cloud/dist/
+/dist/

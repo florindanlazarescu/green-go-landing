@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src http://127.0.0.1:47831; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#064f39">
+<title>GreenGO Delivery • Dashboard</title>
+<link rel="icon" type="image/png" sizes="64x64">
+<!-- @@LICENSE@@ -->
+<style>
+@font-face{font-family:Manrope;src:url(data:font/woff2;base64,@@LATIN@@) format("woff2");font-weight:200 800;font-display:swap}
+@font-face{font-family:Manrope;src:url(data:font/woff2;base64,@@EXT@@) format("woff2");font-weight:200 800;font-display:swap;unicode-range:U+0100-024F,U+0300-036F,U+1E00-1EFF,U+20A0-20AB,U+20AD-20C0}
+@@STYLE@@
+</style>
+</head>
+<body>
+<header>
+ <div class="wrap top">
+  <a class="brand" href="#overview" aria-label="GreenGO Delivery • Rezumat">
+   <img src="data:image/png;base64,@@LOGO@@" width="1536" height="1024" alt="GreenGO">
+  </a>
+  <nav aria-label="Secțiuni">
+   <button data-page="overview"><i data-icon="grid"></i>Rezumat</button>
+   <button data-page="payments"><i data-icon="card"></i>Plăți</button>
+   <button data-page="customers"><i data-icon="users"></i>Clienți</button>
+   <button data-page="activity"><i data-icon="clock"></i>Activitate</button>
+  </nav>
+  <div class="sync-group">
+   <button class="source" id="source" aria-haspopup="dialog">
+    <span class="stripe">stripe</span><span class="line"></span>
+    <span class="source-date"><span class="dot"></span><span class="timestamps"><span id="synced"></span><small id="asof"></small></span></span>
+    <i data-icon="info"></i>
+   </button>
+   <button type="button" id="refresh"><i data-icon="refresh"></i>Actualizează</button>
+  </div>
+ </div>
+</header>
+<main class="wrap">
+ <div class="titlebar">
+   <div><h1 id="page-title">Rezumat</h1><p id="subtitle"></p></div>
+   <div class="actions">
+    <button class="btn" id="range" aria-haspopup="dialog"><i data-icon="calendar"></i><span id="range-text"></span><i data-icon="down"></i></button>
+    <button class="btn primary" id="export"><i data-icon="download"></i>Exportă CSV</button>
+   </div>
+ </div>
+ <div id="report-health" hidden></div>
+ <div id="view"></div>
+ <footer><span>Green Go Delivery S.R.L. &nbsp;·&nbsp; Stripe Live</span><button id="methods"><i data-icon="info"></i> Sursa datelor și calcule</button></footer>
+</main>
+<dialog id="dates" aria-labelledby="range-title">
+ <div class="modal-head"><h2 id="range-title">Selectează perioada</h2><button class="close" aria-label="Închide"><i data-icon="x"></i></button></div>
+ <div id="presets"></div>
+ <form id="selection" method="dialog">
+  <div class="fields"><label>De la<input type="date" id="from" required></label><label>Până la<input type="date" id="to" required></label></div>
+  <p class="note" id="bounds"></p><p id="today-info"></p><p id="date-error" role="alert"></p>
+  <div class="modal-actions"><button type="button" class="btn close">Anulează</button><button type="submit" class="btn primary" id="apply">Aplică perioada</button></div>
+ </form>
+</dialog>
+<dialog id="about" aria-labelledby="about-title">
+ <div class="modal-head"><h2 id="about-title">Sursa datelor și calcule</h2><button class="close" aria-label="Închide"><i data-icon="x"></i></button></div>
+ <div id="details"></div>
+</dialog>
+<div id="notice" role="status"></div>
+<noscript>Activează JavaScript pentru a folosi dashboardul local.</noscript>
+<script>
+'use strict';
+const SNAPSHOT = @@DATA@@;
+const LOCAL_ID = '@@LOCAL_ID@@';
+@@APP@@
+</script>
+</body>
+</html>
