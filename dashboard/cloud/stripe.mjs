@@ -4,6 +4,7 @@ const ROOT = 'https://api.stripe.com/v2/data/query_runs';
 const VERSION = '2026-10-28.preview';
 const LIMIT = 1000;
 const NUMERIC = {
+  restaurants: 'n orders unverified gross refunds ref_n app app_back sent recovered missing'.split(' '),
   days: 'n gross refunds ref_n fees missing identified_n disputed_n failed other_n s1 s2 s3 s4'.split(' '),
   contacts: ['contacts', 'payments']
 };
@@ -65,11 +66,54 @@ function integer(value) {
   return Number(value);
 }
 
+// Decode only the optional, exceptional matches. Keep the compact string in
+// the private book and never persist Stripe identifiers or Checkout references.
+export function restaurantMatches(row) {
+  const {matches}=row;
+  if(matches==null || matches==='')return [];
+  // Two 32-character digests, six optional safe integers and separators.
+  requireValid(typeof matches==='string' && matches.length<=row.n*168);
+  const entries=matches.split(',');
+  requireValid(entries.length<=row.n);
+  const seen=new Set(), totals=[row.gross,row.refunds,row.app,row.app_back,row.sent,row.recovered];
+  return entries.map(entry=>{
+    const [id,orderKey,...parts]=entry.split(':');
+    requireValid(/^[a-f0-9]{32}$/.test(id) && !seen.has(id) &&
+      (/^[a-f0-9]{32}$/.test(orderKey) || (orderKey==='' && parts.length===6)) &&
+      (parts.length===0 || parts.length===6));
+    seen.add(id);
+    if(!parts.length)return {id,orderKey};
+    const numbers=parts.map(integer);
+    const [amount,refund,app,returned,sent,recovered]=numbers;
+    requireValid(amount>0 && refund<=amount && app<=amount && returned<=app && recovered<=sent &&
+      numbers.every((value,i)=>(totals[i]-=value)>=0));
+    return {id,orderKey:orderKey||null,adjustment:{amount,refund,app,returned,sent,recovered}};
+  });
+}
+
 function aggregate(kind, row) {
+  if(kind==='restaurants'){
+    const numeric=NUMERIC.restaurants;
+    const extended=row && Object.hasOwn(row,'matches');
+    requireValid(row && Object.keys(row).length===numeric.length+(extended?5:4) && row.currency==='ron' &&
+      typeof row.d==='string' && /^\d{4}-\d{2}-\d{2}$/.test(row.d) &&
+      typeof row.rid==='string' && /^(none|[a-f0-9]{32})$/.test(row.rid) && typeof row.brand==='string');
+    const item={d:row.d,rid:row.rid,brand:row.brand};
+    for(const key of numeric)item[key]=integer(row[key]);
+    requireValid(item.n>0 && item.orders+item.unverified<=item.n && item.gross>=item.n &&
+      item.refunds<=item.gross && item.ref_n<=item.n && item.app_back<=item.app &&
+      item.recovered<=item.sent && item.missing<=item.n);
+    if(extended){
+      item.matches=row.matches;
+      restaurantMatches(item);
+    }
+    return item;
+  }
   // An in-flight query from a previous deployment may still use the basic
-  // customer schema. Only accept one complete schema at a time.
+  // daily or customer schema. Only accept one complete schema per query.
   const extended = kind === 'contacts' && row && Object.hasOwn(row,'known_gross');
-  const extra = kind === 'days' ? ['hours'] : extended
+  const daily = row && Object.hasOwn(row,'amounts') ? ['hours','amounts'] : ['hours'];
+  const extra = kind === 'days' ? daily : extended
     ? ['prev_d','second_d','next_d','third_d','fourth_d','fifth_d'] : ['prev_d','second_d'];
   const numeric = extended ? [...NUMERIC[kind],'known_gross'] : NUMERIC[kind];
   requireValid(row && Object.keys(row).length === numeric.length + 2 + extra.length &&
@@ -110,11 +154,35 @@ async function collect(kind, run, secret, fetcher) {
     run = await request(secret, fetcher, { id, page });
   }
   requireValid(rows.length === total);
-  if(kind==='contacts' && rows.length) {
-    const extended=Object.hasOwn(rows[0],'known_gross');
-    requireValid(rows.every(row=>Object.hasOwn(row,'known_gross')===extended));
+  if(kind==='restaurants'){
+    // Inline results may omit a null matches column on days without exceptions.
+    // Retain the old schema when the entire query predates customer matching.
+    if(rows.some(row=>Object.hasOwn(row,'matches'))){
+      for(const row of rows)row.matches??=null;
+    }
+  }else if(rows.length) {
+    const field=kind==='contacts'?'known_gross':'amounts';
+    const extended=Object.hasOwn(rows[0],field);
+    requireValid(rows.every(row=>Object.hasOwn(row,field)===extended));
   }
   return rows;
+}
+
+// Keep this query independent. A delayed or failed Connect report must never
+// hold up a webhook refresh or replace the direct payment totals.
+export async function startRestaurants(secret,sql,fetcher=fetch){
+  requireValid(typeof sql==='string' && sql.trim() && !sql.includes('{{END_UTC}}'));
+  return (await request(secret,fetcher,{sql})).id;
+}
+export async function pollRestaurants(secret,id,fetcher=fetch){
+  requireValid(isId(id));
+  const run=await request(secret,fetcher,{id});
+  if(run.status!=='succeeded')return {done:false};
+  const date=Date.parse(run.refreshed_at);
+  requireValid(Number.isFinite(date));
+  const rows=await collect('restaurants',run,secret,fetcher);
+  requireValid(rows.length>0&&new Set(rows.map(r=>r.d+r.rid)).size===rows.length);
+  return {done:true,asOf:new Date(date).toISOString(),rows};
 }
 
 export async function pollQueries(secret, state, fetcher = fetch) {

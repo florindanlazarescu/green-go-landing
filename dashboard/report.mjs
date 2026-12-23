@@ -31,15 +31,43 @@ function checkHours({ hours, d, n, gross }) {
   const message = `Ore incompatibile cu totalul din ${d}`;
   if (hours === null) return assert(n === 0 && gross === 0, message);
   assert(typeof hours === 'string', message);
+  const byHour = new Map();
   let last = -1, count = 0, amount = 0;
   for (const part of hours.split(',')) {
     const [h, qty, value, extra] = part.split(':').map(x => integer(x, `${d}.hours`));
     assert(extra === undefined && h > last && h < 24 && qty > 0 && value >= qty, message);
+    byHour.set(h,{n:qty,gross:value});
     last = h;
     count += qty;
     amount += value;
   }
   assert(count === n && amount === gross, message);
+  return byHour;
+}
+
+// Each pair (hour, amount in bani) occurs once; its count represents duplicates.
+// Reconcile against each hour and each price band, without expanding the counts.
+function checkAmounts({amounts,d,n,s1,s2,s3,s4}, byHour) {
+  const message = `Distribuția valorilor plăților este incompatibilă la ${d}`;
+  if (!n) return assert(amounts === null, message);
+  assert(typeof amounts === 'string', message);
+  const bands=[s1,s2,s3,s4];
+  let lastHour=-1, lastValue=0;
+  for (const part of amounts.split(',')) {
+    const [h,value,qty,extra]=part.split(':').map(x=>integer(x,`${d}.amounts`));
+    const hour=byHour.get(h);
+    assert(extra===undefined && hour && value>0 && qty>0 &&
+      (h>lastHour || (h===lastHour && value>lastValue)), message);
+    const gross=value*qty;
+    assert(Number.isSafeInteger(gross) && hour.n>=qty && hour.gross>=gross, message);
+    hour.n-=qty;
+    hour.gross-=gross;
+    bands[value<5000?0:value<10000?1:value<15000?2:3]-=qty;
+    lastHour=h;
+    lastValue=value;
+  }
+  for (const hour of byHour.values()) assert(!hour.n && !hour.gross, message);
+  assert(bands.every(n=>n===0),message);
 }
 
 // For each contact, the next day must begin with the remaining known payment
@@ -99,16 +127,19 @@ export function validate(snapshot) {
   }
   const through=snapshot.partialDay||end;
   assert(Array.isArray(days) && days.length && Array.isArray(contacts), 'Lipsesc seriile de date');
+  const histogram=Object.hasOwn(days[0]??{},'amounts');
+  const detail=histogram?['hours','amounts']:['hours'];
   const available = new Map(), remaining = new Map(), unassigned = new Map();
   let previous = '';
   for (const [i, row] of days.entries()) {
-    normalize(row, dayFields, ['hours'], `days[${i}]`);
+    normalize(row, dayFields, detail, `days[${i}]`);
     const { d, n, gross, refunds, ref_n, missing, identified_n, disputed_n, s1, s2, s3, s4 } = row;
     assert(previous < d && d <= through, `Ordine incorectă a zilelor la ${d}`);
     assert(s1 + s2 + s3 + s4 === n && Math.max(ref_n, missing, identified_n, disputed_n) <= n &&
       refunds <= gross && refunds >= ref_n && (ref_n > 0) === (refunds > 0) &&
       (missing < n || row.fees === 0), `Totaluri incompatibile la ${d}`);
-    checkHours(row);
+    const byHour=checkHours(row);
+    if(histogram) checkAmounts(row,byHour);
     previous = d;
     available.set(d, identified_n);
     unassigned.set(d, {n,gross});
@@ -215,7 +246,8 @@ export function readyToPublish(old,candidate){
   for (const before of old.days) {
     const after = byDay.get(before.d);
     const was = previous.get(before.d), now = current.get(before.d);
-    if (!after || after.n < before.n || after.gross < before.gross ||
+    if (!after || (Object.hasOwn(before,'amounts') && !Object.hasOwn(after,'amounts')) ||
+        after.n < before.n || after.gross < before.gross ||
         after.identified_n < before.identified_n ||
         (was && (!now || now.payments < was.payments || now.gross < was.gross))) {
       throw Object.assign(Error('INCOMPLETE'),{affectedDay:before.d});

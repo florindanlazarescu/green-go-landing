@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 const require=createRequire(import.meta.url);
-const {Miniflare}=require(process.env.MINIFLARE_PATH||'miniflare');
+const {Miniflare,convertV4MiniflareOptions=options=>options}=require(process.env.MINIFLARE_PATH||'miniflare');
 const base='https://dashboard.example.invalid';
 const domain='test-team.cloudflareaccess.com';
 const aud='a'.repeat(64),kid='c'.repeat(64);
@@ -33,24 +33,26 @@ const worker=`
   };
 `;
 let calls=0;
-const server=new Miniflare({
+const server=new Miniflare(convertV4MiniflareOptions({
   compatibilityDate:'2026-06-16',
-  bindings:{OWNER_EMAIL:'owner@example.invalid',DASHBOARD_ORIGIN:'https://dashboard.example.invalid',ACCESS_TEAM_DOMAIN:domain,ACCESS_AUD:aud,PARTNER_EMAILS:'partner@example.invalid'},
+  bindings:{DASHBOARD_ORIGIN:base,OWNER_EMAIL:'owner@example.invalid',ACCESS_TEAM_DOMAIN:domain,ACCESS_AUD:aud,PARTNER_EMAILS:'partner@example.invalid'},
   modules:[{type:'ESModule',path,contents:access+worker}],
   outboundService:async req=>{
     ++calls;
     assert.equal(req.url,'https://'+domain+'/cdn-cgi/access/certs');
     return Response.json(certs);
   }
-});
+}));
 try{
   for(const [changes,expected] of [[{},'admin'],[{email:'partner@example.invalid'},'partner'],[{email:'other@example.invalid'},false],[{exp:1},false],[{aud:['wrong']},false]]){
     const token=await sign(changes);
-    const response=await server.dispatchFetch(base+'/',{headers:{'Cf-Access-Jwt-Assertion':token}});
-    const text=await response.text();
-    assert.equal(response.status,200,text.slice(0,200));
-    const info=JSON.parse(text);
-    assert.equal(info.allowed,expected);
+    for(const url of [base+'/',base+'/api/orders','https://stripe-events.example.invalid/api/orders']){
+      const response=await server.dispatchFetch(url,{headers:{'Cf-Access-Jwt-Assertion':token}});
+      const text=await response.text();
+      assert.equal(response.status,200,text.slice(0,200));
+      const info=JSON.parse(text);
+      assert.equal(info.allowed,new URL(url).origin===base?expected:false,url);
+    }
   }
   assert.equal(calls,1);
   console.log('OK · Access in workerd, admin and partner roles, signature, time and audience checks');

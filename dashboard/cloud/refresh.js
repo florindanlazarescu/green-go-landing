@@ -1,4 +1,4 @@
-function watchStripe(reopen){
+function watchStripe(reopen,ordersView){
   const button=document.querySelector('#refresh');
   const message=document.querySelector('#sync-message');
   const show=text=>{message.textContent=text;message.hidden=!text};
@@ -8,7 +8,7 @@ function watchStripe(reopen){
     INCOMPLETE:'Datele primite de la Stripe sunt incomplete sau nu se potrivesc cu istoricul.',
     TIMEOUT:'Actualizarea s-a oprit după depășirea timpului de așteptare.',
     ACCESS:'Sesiunea a expirat. Reîncarcă pagina pentru autentificare.',
-    STRIPE_ACCESS:button?'Stripe a refuzat accesul la raport. Verifică permisiunea de citire a interogărilor.':
+    STRIPE_ACCESS:button?'Stripe a refuzat accesul la date. Verifică permisiunea de citire în Stripe.':
       'Actualizarea raportului este indisponibilă. Anunță administratorul dacă problema persistă.',
     FETCH:'Conexiunea a fost întreruptă. Verifică accesul la internet.',
     SERVER:'Starea actualizării este temporar indisponibilă.'
@@ -36,6 +36,7 @@ function watchStripe(reopen){
   }
   function publish(state){
     window.greenSyncStatus=state;
+    scheduleChecks();
     window.dispatchEvent(new CustomEvent('green-sync',{detail:state}));
     return state;
   }
@@ -70,7 +71,7 @@ function watchStripe(reopen){
         button.classList.add('busy');
         button.lastChild.textContent='Se actualizează…';
       }
-      show('Se citesc datele din Stripe. Pagina se va actualiza automat.');
+      if(start||!SNAPSHOT)show('Se citesc datele din Stripe. Pagina se va actualiza automat.');
     };
     try{
       if(start)busy();
@@ -88,12 +89,22 @@ function watchStripe(reopen){
       // Another sync may have succeeded since this tab was last visible, even
       // if the most recent attempt failed. The new page will show that warning.
       if(window.greenPC?.enabled())await window.greenPC.mirror(state);
-      if(Date.parse(state.syncedAt)>baseline){
-        if(!start&&window.greenPC?.enabled()&&(document.hidden||document.querySelector('dialog[open]')))return;
+      const restaurantChange=SNAPSHOT?.restaurants && state.restaurantVersion &&
+        state.restaurantVersion!==SNAPSHOT.restaurants.asOf;
+      const forecastChange=SNAPSHOT?.forecast && state.forecastVersion>SNAPSHOT.forecast.version;
+      const changed=Date.parse(state.syncedAt)>baseline||restaurantChange||forecastChange;
+      if(ordersView?.mounted()){
+        if(!document.hidden||state.failure==='ACCESS')await ordersView.sync(state,changed?reopen:null);
+        if(state.failure)return failed(state.failure);
+        show(idle);
+        return;
+      }
+      if(changed){
+        if(!start&&(document.hidden||document.querySelector('dialog[open]')))return;
         queuedStart=false;return reopen();
       }
       if(state.failure)return failed(state.failure);
-      show(activeSync&&SNAPSHOT?'Datele disponibile sunt deja afișate.':idle);
+      show(start&&SNAPSHOT?'Datele disponibile sunt deja afișate.':idle);
     }catch{
       publish({running:false,failure:'FETCH'});
       failed('FETCH');
@@ -111,9 +122,19 @@ function watchStripe(reopen){
   }
   button?.addEventListener('click',()=>refresh(true));
   function checkForUpdate(){
-    if(window.greenPC?.enabled()||(!document.hidden&&!document.querySelector('dialog[open]')))refresh(false);
+    if(window.greenPC?.enabled()||(!document.hidden&&!document.querySelector('dialog[open]:not(#live-detail)')))refresh(false);
   }
-  setInterval(checkForUpdate,90000);
-  document.addEventListener('visibilitychange',checkForUpdate);
+  // Only poll the stored report status here. Each tab can enter or leave
+  // webhook mode without a reload. Background PC copies retain the slow poll.
+  let timer,delay;
+  function scheduleChecks(){
+    const ms=SYNC_ENABLED&&window.greenSyncStatus?.mode==='live'&&!document.hidden?15000:90000;
+    if(ms===delay)return;
+    if(delay)clearInterval(timer);
+    delay=ms;
+    timer=setInterval(checkForUpdate,ms);
+  }
+  scheduleChecks();
+  document.addEventListener('visibilitychange',()=>{scheduleChecks();checkForUpdate()});
   refresh(false);
 }

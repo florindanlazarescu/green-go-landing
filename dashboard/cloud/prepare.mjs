@@ -30,20 +30,29 @@ const style=`
 const app=src('app.js')
   .replace('Ultima actualizare locală','Ultima sincronizare')
   .replace(/  <p>Actualizarea automată.*\n  <p>Pentru o actualizare manuală.*\n/,
-    '  <p>${SYNC_ENABLED ? "Actualizarea automată pornește zilnic la fiecare oră fixă, de la 12:00 până la 22:00 inclusiv, ora României.@@REFRESH_NOTE@@" : "Sincronizarea cu Stripe nu este configurată. Sunt afișate ultimele date disponibile."}</p>\n')
-  .replace('Fișierul conține numai date agregate. Păstrează-l privat, deoarece include istoricul financiar.','Dashboardul afișează doar date agregate. Păstrează exporturile CSV private.');
+    '  <p id="sync-info" data-note="@@REFRESH_NOTE@@"></p>\n')
+  .replace('Fișierul conține numai date agregate. Păstrează-l privat, deoarece include istoricul financiar.','În Comenzi LIVE, exportul CSV include toate plățile filtrate, cu numele prescurtate ca în tabel și fără e-mailuri. Câștigul estimat rămâne necompletat când datele sunt insuficiente. Păstrează raportul privat.');
 const restore=src('refresh.js').match(/  const savedKey=[\s\S]*?(?=  function mark\()/)?.[0];
 assert(restore?.includes('function restore()') && restore.includes('function reopen()'));
 const scripts=`${read('refresh.js')}
 if(SNAPSHOT){
 ${src('model.js')}
 ${src('business.js')}
+${src('restaurants.js')}
+${src('forecast.mjs').replace('export const forecastEngine','const forecastEngine')}
+${src('greenfield.mjs').replace("import {forecastEngine} from './forecast.mjs';",'').replace('export const greenfield2027','const greenfield2027')}
+${src('forecast-chart.js')}
+${src('forecast-view.js')}
+${src('couriers-view.js')}
+${src('deliveries-view.js')}
+${src('orders-view.js')}
+${src('customers-view.js')}
 ${read('pc.js')}
 ${app}
 ${restore}
   restore();
   connectPC();
-  watchStripe(reopen);
+  watchStripe(reopen,ordersView);
 } else {
   watchStripe(()=>location.reload());
 }`;
@@ -53,15 +62,17 @@ const template=src('template.html')
   .replace('data:font/woff2;base64,@@LATIN@@','/assets/'+fonts[0])
   .replace('data:font/woff2;base64,@@EXT@@','/assets/'+fonts[1])
   .replace('data:image/png;base64,@@LOGO@@','/assets/greengo.png')
-  .replace('@@STYLE@@',()=>src('style.css')+src('insights.css')+src('business.css')+style)
-  .replace('<body>','<body data-empty="@@EMPTY@@">')
+  .replace('@@STYLE@@',()=>src('style.css')+src('insights.css')+src('business.css')+src('restaurants.css')+style+src('forecast.css')+src('forecast-chart.css')+src('orders.css')+src('customers.css'))
+  .replace('<button data-page="payments">','<button data-page="orders"><i data-icon="gg-live"></i>Comenzi LIVE</button><button data-page="payments">')
+  .replace('</nav>', '<button data-page="forecast"><i data-icon="gg-chart"></i>Previziuni</button></nav>')
+  .replace('<body>','<body data-empty="@@EMPTY@@" data-deliveries="@@DELIVERIES@@">')
   .replace(/<button type="button" id="refresh">.*?<\/button>/,()=> '@@REFRESH_BUTTON@@\n'+logout)
   .replace('<div id="view">','<p id="sync-message" role="status" hidden></p>\n <div id="view">')
   .replace('dashboardul local.','dashboardul.')
   .replace('<script>','<script nonce="@@NONCE@@">')
   .replace("const LOCAL_ID = '@@LOCAL_ID@@';",'const SYNC_ENABLED = @@ENABLED@@;')
   .replace('@@APP@@',()=>scripts);
-assert.deepEqual(template.match(/@@[A-Z_]+@@/g),['@@EMPTY@@','@@REFRESH_BUTTON@@','@@NONCE@@','@@DATA@@','@@ENABLED@@','@@EMPTY_NOTE@@','@@REFRESH_NOTE@@']);
+assert.deepEqual(template.match(/@@[A-Z_]+@@/g),['@@EMPTY@@','@@DELIVERIES@@','@@REFRESH_BUTTON@@','@@NONCE@@','@@DATA@@','@@ENABLED@@','@@EMPTY_NOTE@@','@@REFRESH_NOTE@@']);
 assert(!/LOCAL_ID|127\.0\.0\.1|localhost|Codex|Green Go\.cmd|sk_live_|rk_live_/i.test(template));
 assert(template.includes('/cdn-cgi/access/logout'));
 writeFileSync(path('generated/page.txt'),template);

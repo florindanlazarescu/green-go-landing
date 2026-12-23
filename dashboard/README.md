@@ -1,6 +1,8 @@
 # GreenGO Delivery · Dashboard
 
-Aplicația afișează plăți, clienți și activitate pe ore. Codul pentru Cloudflare și versiunea offline folosesc aceleași calcule. Directorul `dashboard/` este exclus din resursele statice ale site-ului de prezentare.
+**[Configurarea comenzilor în lucru și a curierilor](cloud/comenzi-live.md)** conține contractul API, setările Cloudflare și pașii de verificare pentru portalul existent. Pentru conectarea backendului este suficientă configurarea Workerului instalat.
+
+Versiunea online include Comenzi LIVE, plăți, clienți, restaurante, activitate și previziuni. Ipotezele financiare din exemplul public sunt fictive. Codul pentru Cloudflare și versiunea offline folosesc aceleași calcule. Directorul `dashboard/` este exclus din resursele statice ale site-ului de prezentare.
 
 ## Pornire cu date fictive
 
@@ -18,7 +20,7 @@ Deschide adresa privată configurată pentru aplicație. Autentificarea se face 
 
 Proprietarul alege **Cloudflare** pe ecranul de conectare. Ca partener, introdu adresa autorizată, apasă **Send login code** și introdu [codul primit pe e-mail](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/).
 
-Versiunea online păstrează ultimul raport agregat valid în Cloudflare. Se actualizează automat la fiecare oră fixă de la **12:00 până la 22:00 inclusiv**, în fiecare zi, ora României. Sunt 11 sincronizări programate pe zi, inclusiv în weekend. Funcționează și cu PC-ul oprit. Butonul **Actualizează** rămâne disponibil proprietarului la orice oră. Copia de pe PC preia ultimul raport online prin Chrome. Detaliile de mentenanță sunt în [cloud/README.md](cloud/README.md).
+Versiunea online păstrează ultimul raport valid în Cloudflare. Evenimentele Stripe semnate pot declanșa actualizări la orice oră. Verificările automate sunt programate între 12:00 și 22:00 inclusiv, ora României. Butonul **Actualizează** rămâne disponibil proprietarului.
 
 ## Dashboard local
 
@@ -28,12 +30,12 @@ Pentru o copie fără interogări suplimentare, intră ca proprietar pe pagina o
 
 ## Navigare
 
-- În **Rezumat → Azi**, comparația cu ziua de acum o săptămână folosește doar orele încheiate la ambele date. Cardurile de sus includ și plățile cunoscute din ora incompletă. Avertizarea apare când brutul scade cu cel puțin 30% față de o zi de referință cu minimum 5 plăți. Pentru istoricul lung, graficele arată medii zilnice pe grupuri, iar valoarea medie pe plată ține cont de numărul de plăți.
+- În **Rezumat → Azi**, comparația cu ziua de acum o săptămână folosește doar orele încheiate la ambele date. Cardurile de sus includ și plățile cunoscute din ora incompletă. Avertizarea apare când brutul scade cu cel puțin 30% față de o zi de referință cu minimum 5 plăți. Valoarea mediană se calculează din distribuția sumelor plătite. Pentru un număr par de plăți se face media celor două valori centrale.
 - În **Clienți**, frecvențele 1, 2, 3, 4 și 5+ sunt exclusive. Încasările brute per client includ numai plățile asociate unei adrese. Retenția la 7 și 30 de zile cere o plată într-o zi ulterioară și o perioadă completă de observare. Poate folosi zile de după intervalul selectat. Fără clienți eligibili apare „—”.
 - **CSV zilnic** descrie fiecare zi, iar **Sumar CSV** numără clienții unici pe întregul interval. În **Activitate** sunt exportate doar orele acoperite de date. Orele viitoare lipsesc din export. Pe telefon, în **Plăți**, atinge ziua pentru detalii despre taxe și rambursări.
 - În **Activitate → Livrări**, proprietarul poate descărca un model și încărca un CSV UTF-8 cu antetul `data;livrate;anulate;minute_livrare_total`. Completează data în format AAAA-LL-ZZ, numere întregi și durata cumulată în minute pentru livrările finalizate. Include explicit zilele cu zero. Datele operaționale rămân doar în memoria filei până la reîncărcare. Nu apar partenerilor și nu se trimit către Stripe sau Cloudflare.
 
-- **Azi** arată ziua în curs după ora României, până la ora sursei Stripe indicată pe ecran. Poți alege azi și ca dată de sfârșit în calendar. Intervalele care conțin date parțiale nu au comparații cu zile complete. Numele fișierului CSV indică ora datelor parțiale. Celelalte opțiuni rapide se încheie în ultima zi completă. Dacă sursa încă nu acoperă ziua curentă, butonul **Azi** rămâne inactiv până la următoarea sincronizare cu date disponibile.
+- **Azi** arată ziua în curs după ora României, până la ora sursei Stripe indicată pe ecran. Poți alege azi și ca dată de sfârșit în calendar. Intervalele care conțin date parțiale nu au comparații cu zile complete. Numele fișierului CSV indică ora datelor parțiale. După ora 21, intervalele mobile pot include ziua curentă dacă sursa acoperă această oră. Dacă sursa încă nu acoperă ziua curentă, butonul **Azi** rămâne inactiv până la următoarea sincronizare cu date disponibile.
 
 - În **Rezumat**, alege perioada din calendar. Apasă pe titlul graficului pentru a schimba indicatorul sau pe intervalul punctat pentru a ascunde comparația. Cu graficul selectat poți folosi săgețile stânga și dreapta.
 - În **Plăți**, filtrează zilele și sortează după orice coloană. Exportul include toate paginile care trec de filtru.
@@ -44,7 +46,7 @@ Pentru o copie fără interogări suplimentare, intră ca proprietar pe pagina o
 
 ## Date și actualizare
 
-Cloudflare colectează datele din Stripe, inclusiv cu PC-ul oprit. Sunt 11 rulări și 22 de interogări SQL programate zilnic. Actualizările manuale și o eventuală reluare pentru rezultate incomplete se adaugă separat. Numărul de cereri nu indică valoarea facturii.
+Cloudflare colectează datele din Stripe inclusiv cu PC-ul oprit. Frecvența citirilor depinde de modul configurat, de evenimentele primite și de actualizările manuale. Vezi [sincronizarea cu Stripe](cloud/README.md#stripe-și-actualizarea-datelor).
 
 Pentru sincronizarea copiei de pe PC, păstrează dashboardul online deschis într-o filă Chrome autentificată ca proprietar. La prima conectare sau după expirarea permisiunii, apasă **Următoarea sincronizare → Conectează fișierul de pe PC** și alege `data/Green-Go-PC.json`. În Chrome poate apărea și **Reconectează fișierul**. Site-ul poate citi și scrie acest singur fișier. Nu îl folosi pentru alte date. Opțiunea **Oprește copierea** elimină legătura salvată în profilul de browser. Permisiunea se poate revoca și din Chrome.
 

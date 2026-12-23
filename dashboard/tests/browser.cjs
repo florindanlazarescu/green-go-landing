@@ -17,12 +17,22 @@ const recent=complete.filter(d=>d.d>=shift(snapshot.end,-6));
 const sum=(rows,k)=>rows.reduce((v,r)=>v+r[k],0);
 const format=(v,n)=>new Intl.NumberFormat('ro-RO',{minimumFractionDigits:n,maximumFractionDigits:n,useGrouping:'always'}).format(v);
 const money=cents=>format(cents/100,2)+' lei';
+function medianBani(rows){
+  const amounts=rows.flatMap(row=>row.amounts.split(',').flatMap(entry=>{
+    const [,value,count]=entry.split(':').map(Number);
+    return Array(count).fill(value);
+  })).sort((a,b)=>a-b);
+  assert.equal(amounts.length,sum(rows,'n'));
+  const i=Math.floor(amounts.length/2);
+  return amounts.length?(amounts[i]+amounts[amounts.length-1-i])/2:null;
+}
+const medianText=v=>v==null?'—':format(v/100,Number.isInteger(v)?2:3)+' lei';
 function expected(length,offset=0) {
   const rows = complete.filter(d => {
     const age=(last-new Date(d.d))/864e5;
     return age>=offset && age<offset+length;
   });
-  return [sum(rows,'n') ? (sum(rows,'gross')/100).toFixed(2).replace('.',',') : '', String(sum(rows,'n'))];
+  return [sum(rows,'n') ? (sum(rows,'gross')/100).toFixed(2).replace('.',',') : '', String(sum(rows,'n')),medianBani(rows)];
 }
 
 async function check(browser, width, height) {
@@ -41,7 +51,7 @@ async function check(browser, width, height) {
   page.on('pageerror', e => issues.push(e.message));
   page.on('console', m => { if (m.type() === 'error') issues.push(m.text()); });
   const click = selector => page.locator(selector + ':visible').first().click();
-  async function totals(gross, count) {
+  async function totals(gross, count, median=null) {
     await page.waitForFunction(([g, c]) => {
       const number = id => document.getElementById(id)?.innerText.replace(/[^\d,]/g, '');
       return number('gross') === g && number('count') === c;
@@ -49,6 +59,7 @@ async function check(browser, width, height) {
       throw new Error(`Expected ${gross} lei / ${count} at ${width}px, got ` +
         await page.locator('#gross, #count').allInnerTexts(), { cause: err });
     });
+    assert.equal(await page.innerText('#median'),medianText(median));
   }
   async function layout(name) {
     await page.evaluate(() => document.fonts.ready);
@@ -146,6 +157,10 @@ async function check(browser, width, height) {
   await click('#compare');
   assert.equal(await page.locator('#compare').getAttribute('aria-pressed'),'false');
   await click('#compare');
+  await page.selectOption('#metric', 'median');
+  assert.equal(await page.locator('.chart-menu h2').textContent(),'Valoarea mediană a plății');
+  await page.locator('#chart').press('End');
+  assert.equal(await page.locator('.tooltip b').first().innerText(),medianText(medianBani(recent.slice(-1))));
   await page.selectOption('#metric', 'gross');
   await click('[data-kind="trend"]');
   const net=sum(recent,'gross')-sum(recent,'fees')-sum(recent,'refunds');
@@ -154,11 +169,15 @@ async function check(browser, width, height) {
   assert.ok((await page.innerText('.tooltip')).includes(money(recent.at(-2).gross)));
   await click('[data-segment="0"]');
   assert.equal(await page.locator('.ring strong').innerText(),String(sum(recent,'s1')));
-  for (const section of ['payments', 'activity', 'customers', 'overview']) {
+  for (const section of ['payments', 'activity', 'customers', 'restaurants', 'overview']) {
     const before = await page.locator('body').innerText();
     await click(`[data-page="${section}"]`);
     await page.waitForFunction(old => document.body.innerText !== old, before);
     if (section !== 'overview') await layout(section);
+    if(section==='restaurants'){
+      assert.match(await page.innerText('.restaurants'),/după sincronizarea datelor pe restaurante/);
+      assert.ok(await page.locator('#export').isDisabled());
+    }
     if(section==='payments') {
       await page.selectOption('#filter','failed');
       assert.equal(await page.locator('tbody tr').count(),recent.filter(d=>d.failed).length);
@@ -264,14 +283,14 @@ async function check(browser, width, height) {
     assert.equal(await page.locator('#presets button').first().getAttribute('data-days'),'today');
     await click('[data-days="today"]');
     const day=snapshot.days.find(d=>d.d===snapshot.partialDay);
-    await totals(day?.n?(day.gross/100).toFixed(2).replace('.',','):'',String(day?.n||0));
+    await totals(day?.n?(day.gross/100).toFixed(2).replace('.',','):'',String(day?.n||0),day?medianBani([day]):null);
     assert.equal(await page.locator('#compare').count(),0);
     assert.match(await page.locator('#subtitle').innerText(),/parțiale/);
     await layout('today');
     const limit=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Bucharest',hour:'2-digit',hourCycle:'h23'}).format(new Date(snapshot.refreshed)));
     const hours=limit+Number(!!day?.hours?.split(',').some(h=>Number(h.split(':')[0])===limit));
     if(day?.n){
-      for(const metric of ['n','avg','gross']){
+      for(const metric of ['n','median','gross']){
         await page.selectOption('#metric',metric);
         assert.equal(await page.getAttribute('#chart','data-unit'),'hour');
         assert.equal(await page.getAttribute('#chart','data-points'),String(hours));

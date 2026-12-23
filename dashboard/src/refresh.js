@@ -22,7 +22,9 @@
   const savedKey='gg-refresh-state';
   function reopen(){
     try{
-      sessionStorage.setItem(savedKey,JSON.stringify({preset,a:now.a,b:now.b,metric,kind,compare,timeKey,dow,filter,sortKey,direction,y:scrollY,at:Date.now()}));
+      const restaurantState=typeof getRestaurantState==='function'?getRestaurantState():null;
+      const forecastState=typeof forecastView!=='undefined'?forecastView.snapshot():null;
+      sessionStorage.setItem(savedKey,JSON.stringify({preset,a:now.a,b:now.b,metric,kind,compare,timeKey,dow,filter,sortKey,direction,restaurantState,forecastState,y:scrollY,at:Date.now()}));
     }catch{}
     location.reload();
   }
@@ -39,6 +41,8 @@
       if(['all','active','refunds','failed'].includes(data.filter))filter=data.filter;
       if(Object.hasOwn(columns,data.sortKey))sortKey=data.sortKey;
       if(data.direction===1)direction=1;
+      if(data.restaurantState&&typeof restoreRestaurantState==='function')restoreRestaurantState(data.restaurantState);
+      if(data.forecastState&&typeof forecastView!=='undefined')forecastView.restore(data.forecastState);
       if(Object.hasOwn(presets,data.preset)&&presetRange(data.preset)){
         preset=data.preset;
         [now,prev]=periods(...presetRange(preset));

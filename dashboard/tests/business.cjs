@@ -85,9 +85,17 @@ async function clients(page,a,b){
 async function compareToday(page){
   const cutoff=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Bucharest',hour:'2-digit',hourCycle:'h23'}).format(new Date(snapshot.refreshed)));
   const byTime=d=>{
-    const entries=snapshot.days.find(day=>day.d===d)?.hours?.split(',')||[];
+    const day=snapshot.days.find(row=>row.d===d);
+    const entries=day?.hours?.split(',')||[];
     const rows=entries.map(e=>e.split(':').map(Number)).filter(([hour])=>hour<cutoff);
-    return {n:sum(rows,1),gross:sum(rows,2)/100};
+    const values=(day?.amounts?.split(',')||[]).flatMap(entry=>{
+      const [hour,price,count]=entry.split(':').map(Number);
+      return hour<cutoff?Array(count).fill(price):[];
+    }).sort((a,b)=>a-b);
+    assert.equal(values.length,sum(rows,1));
+    const mid=Math.floor(values.length/2);
+    const median=values.length?(values[mid]+values[values.length-1-mid])/200:null;
+    return {n:sum(rows,1),gross:sum(rows,2)/100,median};
   };
   const cur=byTime(partialDay),prior=byTime(shift(partialDay,-7));
   if(!cutoff){
@@ -99,6 +107,7 @@ async function compareToday(page){
     [...row.children].slice(1).map(el=>el.innerText)));
   assert.deepEqual(table[0].map(amount),[cur.n,prior.n]);
   assert.deepEqual(table[1].map(amount),[cur.gross,prior.gross]);
+  assert.deepEqual(table[2].map(text=>text==='—'?null:amount(text)),[cur.median,prior.median]);
   assert.equal(amount(await page.locator('.compare-change').evaluate(el=>el.firstChild.textContent)),round(cur.gross-prior.gross));
 }
 

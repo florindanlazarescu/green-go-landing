@@ -27,8 +27,8 @@ function htmlFor(snapshot,demo=false) {
     document.title='DEMO · GreenGO';
   `;
   const parts = {
-    STYLE: ['style','insights','business'].map(name=>read('src/'+name+'.css')).join('\n'),
-    APP: [read('src/model.js'), read('src/business.js'), read('src/app.js'), demo?demoNotice:read('src/refresh.js')].join('\n;\n'),
+    STYLE: ['style','insights','business','restaurants'].map(name=>read('src/'+name+'.css')).join('\n'),
+    APP: [read('src/model.js'), read('src/business.js'), read('src/restaurants.js'), read('src/app.js'), demo?demoNotice:read('src/refresh.js')].join('\n;\n'),
     LOCAL_ID: demo?'':localId(),
     DATA: JSON.stringify(snapshot).replaceAll('<', '\\u003c'),
     LATIN: read('assets/manrope-latin-wght-normal.woff2', 'base64'),

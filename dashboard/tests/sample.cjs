@@ -12,12 +12,14 @@ for(let i=0;i<=fullDays;i++){
   const slots=new Map();
   for(let j=0;j<n;j++){
     const hour=[8,10,12,12,12,12,15,16,18,19,19,20][j];
-    const value=1800+(i*719+j*2939)%16400;
+    // Include repeated amounts within the same hour.
+    const value=1800+(i*719+(j===3?2:j)*2939)%16400;
     daily.gross+=value;
     daily.fees+=60+Math.round(value/60);
     if(i%5===0&&j===0){daily.refunds=500;daily.ref_n=1}
     daily['s'+Math.min(4,1+Math.floor(value/5000))]++;
-    const slot=slots.get(hour)||[0,0];
+    const slot=slots.get(hour)||[0,0,new Map()];
+    slot[2].set(value,(slot[2].get(value)||0)+1);
     slot[0]++;slot[1]+=value;slots.set(hour,slot);
     // Daily, fortnightly and one-time customers plus same-day second visits.
     const customer=j===0||j===2&&i%4===0?'daily':j===1?'cycle-'+(i%14):
@@ -26,6 +28,8 @@ for(let i=0;i<=fullDays;i++){
     visits.get(customer).push({d,value});
   }
   daily.hours=[...slots].map(([h,[count,gross]])=>[h,count,gross].join(':')).join(',');
+  daily.amounts=[...slots].flatMap(([h,[,,prices]])=>[...prices]
+    .sort(([x],[y])=>x-y).map(([price,count])=>[h,price,count].join(':'))).join(',');
   days.push(daily);
 }
 

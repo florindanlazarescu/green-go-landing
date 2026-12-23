@@ -11,7 +11,7 @@ assert.equal(queries('2026-03-29').boundary,'2026-03-29T21:00:00.000Z');
 assert.equal(queries('2026-10-25').boundary,'2026-10-25T22:00:00.000Z');
 const tmp=mkdtempSync(join(tmpdir(),'greengo-check-'));
 for (const dir of ['assets','src','sql'])mkdirSync(join(tmp,dir));
-for (const name of ['build.mjs','queries.mjs','sync.mjs','codex-stripe.mjs','src/template.html','src/model.js','src/style.css','src/insights.css','src/business.css','src/business.js','src/app.js','src/refresh.js','assets/LICENSE','assets/greengo.png','assets/manrope-latin-wght-normal.woff2','assets/manrope-latin-ext-wght-normal.woff2','sql/clienti.sql','sql/plati.sql']){
+for (const name of ['build.mjs','queries.mjs','sync.mjs','codex-stripe.mjs','src/template.html','src/model.js','src/style.css','src/insights.css','src/business.css','src/business.js','src/restaurants.css','src/restaurants.js','src/app.js','src/refresh.js','assets/LICENSE','assets/greengo.png','assets/manrope-latin-wght-normal.woff2','assets/manrope-latin-ext-wght-normal.woff2','sql/clienti.sql','sql/plati.sql']){
   copyFileSync(new URL('../'+name,import.meta.url),join(tmp,name));
 }
 copyFileSync(new URL('../report.mjs',import.meta.url),join(tmp,'report.mjs'));

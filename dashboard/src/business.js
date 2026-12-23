@@ -18,7 +18,7 @@ function timeComparison(){
       <div><span>Indicator</span><strong>Azi · ${dateLabel(today.d)}</strong><strong>${dateLabel(prior.d,true)}</strong></div>
       ${displayRow('Plăți','n',v=>fmt(v))}
       ${displayRow('Brut','gross',cash)}
-      ${displayRow('Media','avg',cash)}
+      ${displayRow('Mediana','median',medianCash)}
     </div>
     ${decrease?'<p class="business-warning">Încasările au scăzut cu cel puțin 30% față de aceeași zi din săptămâna trecută. Comparația se activează de la 5 plăți în ziua de referință. Verifică și volumul din celelalte săptămâni.</p>':''}
   </article>`;
@@ -47,7 +47,7 @@ function loyaltyPanels(){
     <article class="card panel"><h2>Clienți noi care revin</h2>
       ${visits(7)}${visits(30)}
       <p class="note">Urmărim clienții cu prima plată în intervalul ales. O revenire înseamnă o plată într-o altă zi din următoarele 7 sau 30 de zile. Includem doar perioadele încheiate până la ${dateLabel(lastDay,true)}, chiar dacă se termină după intervalul selectat.</p>
-      ${!c.retention7?.eligible&&span(firstDay,lastDay)>=14&&now.a>move(lastDay,-13)?'<button class="link" id="older-cohort">Vezi ultimele 14 zile</button>':''}
+      ${!c.retention7?.eligible&&span(firstDay,fortnightEnd())>=14&&now.a>move(fortnightEnd(),-13)?'<button class="link" id="older-cohort">Vezi ultimele 14 zile</button>':''}
     </article>
     </div>
     ${clientEvolution()}`;
@@ -84,6 +84,7 @@ function clientSummaryCSV(){
     fields.push('Eligibili '+days+' zile','Reveniți în '+days+' zile','Retenție '+days+' zile (%)');
     values.push(v?.eligible,v?.returned,rate(v?.rate));
   }
+  if(typeof customerInsights!=='undefined')customerInsights.extendSummary(fields,values,rate);
   saveCSV([fields,values],'clienti-sumar','Sumar clienți exportat');
 }
 
@@ -94,39 +95,54 @@ function syncSchedule(at){
   const localDay=roCalendar.format(at);
   const latest=h-(m<15?1:0);
   const due=latest<12?move(localDay,-1)+' 22:00':localDay+' '+hh(Math.min(22,latest));
-  const synced=new Date(SNAPSHOT.syncedAt||SNAPSHOT.refreshed);
+  const liveTime=typeof ordersView!=='undefined'&&ordersView.refreshed();
+  const synced=new Date(liveTime||SNAPSHOT.syncedAt||SNAPSHOT.refreshed);
   const late=roCalendar.format(synced)+' '+roTime.format(synced)<due;
-  const lag=synced-new Date(SNAPSHOT.refreshed)>=3*3600000;
+  const lag=!liveTime&&synced-new Date(SNAPSHOT.refreshed)>=3*3600000;
   const next=(h>=22?'mâine, ':'azi, ')+hh(h>=22?12:Math.max(12,h+1));
   return {next,late,lag};
 }
 function syncAdvice(code){
   return ({INCOMPLETE:'Date incomplete. Verifică diferențele față de istoricul valid.',STRIPE_ACCESS:'Verifică permisiunea de citire în Stripe.',STALE:'Așteaptă o versiune mai recentă a datelor Stripe.',TIMEOUT:'Timp depășit. Reîncearcă mai târziu.',ACCESS:'Reautentifică-te.',FETCH:'Verifică internetul.',WAIT:'Așteaptă un minut.'})[code]||'Verifică disponibilitatea serviciului și reîncearcă.';
 }
+function syncDescription(mode,extra){
+  if(!SYNC_ENABLED)return 'Sincronizarea cu Stripe nu este configurată. Sunt afișate ultimele date disponibile.';
+  const schedule='la fiecare oră fixă, de la 12:00 până la 22:00 inclusiv, ora României.';
+  if(mode!=='live'&&mode!=='direct')return 'Actualizarea automată pornește zilnic '+schedule+extra;
+  const events=mode==='live'?'Stripe trimite notificări despre plăți și rambursări la orice oră. La primirea lor, dashboardul preia datele direct din Stripe. Cât timp pagina este vizibilă, caută un raport nou la fiecare 15 secunde. ':'';
+  return events+'Verificăm plățile direct prin API-ul Stripe '+schedule+' La 12:00 verificăm și istoricul zilelor încheiate prin interogări SQL.'+extra;
+}
 function reportStatus(){
   const state=window.greenSyncStatus||{};
+  const admin=ownerView()&&hostedDashboard;
+  const mode=hostedDashboard&&SYNC_ENABLED?state.mode:null;
+  const check=admin&&(mode==='live'||mode==='direct')?state.reconciliation:null;
   const {next,late,lag}=syncSchedule(new Date());
   const health=$('#report-health');
   const issue=late?'Sincronizare întârziată. Vezi ultimul raport valid.':lag?'La preluare, datele Stripe aveau o întârziere de cel puțin 3 ore.':'';
-  const notice=issue;
-  const label=hostedDashboard&&!SYNC_ENABLED?'Sincronizare oprită':state.running?'Sincronizare în curs…':'Următoarea sincronizare · '+next;
-  health.hidden=false;
-  health.classList.toggle('has-warning',!!notice);
-  if(!$('#report-status')){
-    health.innerHTML=`<span role="status"></span><button type="button" aria-haspopup="dialog" id="report-status">${icon('clock',15)}<span></span>${icon('info',14)}</button>`;
-  }
-  health.firstElementChild.textContent=notice;
-  $('#report-status span').textContent=label;
+  const menuIssue=typeof active!=='undefined'&&active==='restaurants'
+    ? state.restaurantPending?'Verificăm datele restaurantelor în Stripe Connect…'
+      :state.restaurantError?'Ultima verificare Stripe Connect nu a reușit. Unele valori pot fi incomplete.':''
+    :'';
+  const notice=issue||(check?.ok===false?'Verificarea zilnică a istoricului nu a reușit.':'')||menuIssue;
+  health.hidden=!notice;
+  if(health.textContent!==notice)health.textContent=notice;
   const box=$('#sync-history');
   if(!box)return;
-  const history=ownerView()&&hostedDashboard?(state.history||[]).slice(0,20):[];
+  const upcoming=mode==='live'||mode==='direct'?'Următoarea verificare · ':'Următoarea sincronizare · ';
+  const label=hostedDashboard&&!SYNC_ENABLED?'Sincronizare oprită':state.running?'Sincronizare în curs…':upcoming+next;
+  const info=$('#sync-info');
+  if(hostedDashboard&&info)info.textContent=syncDescription(mode,info.dataset.note);
+  const history=admin?(state.history||[]).slice(0,20):[];
   const stamp=iso=>Number.isFinite(Date.parse(iso))?localTimestamp.format(new Date(iso)):'—';
   const affected=j=>/^\d{4}-\d{2}-\d{2}$/.test(j?.affectedDay)?' Zi afectată · '+dateLabel(j.affectedDay,true)+'.':'';
-  const entries=history.map(j=>`<li><div><b>${stamp(j.ended)}</b> · ${j.trigger==='hourly'?'Automat':'Manual'}${j.retried?' · reluare':''}</div><span>${j.failure?syncAdvice(j.failure)+affected(j):'Reușită · Date Stripe la '+stamp(j.refreshed)}</span></li>`).join('');
-  const admin=ownerView()&&hostedDashboard;
+  const trigger=j=>j.trigger==='webhook'?'Notificare Stripe':j.trigger==='hourly'?'Automat':'Manual';
+  const entries=history.map(j=>`<li><div><b>${stamp(j.ended)}</b> · ${trigger(j)}${j.retried?' · reluare':''}</div><span>${j.failure?syncAdvice(j.failure)+affected(j):'Reușită · Date Stripe la '+stamp(j.refreshed)}</span></li>`).join('');
   const expanded=box.querySelector('details')?.open;
+  const feedTime=typeof ordersView!=='undefined'&&ordersView.refreshed();
   const contents=`<h3>${label}</h3>
-    <p>Date Stripe la ${timestamp}<br>Raport preluat la ${syncedTimestamp}</p>
+    <p>${feedTime?'Plăți LIVE până la '+stamp(feedTime):'Date Stripe la '+timestamp+'<br>Raport preluat la '+syncedTimestamp}</p>
+    ${check?`<p>Verificare SQL · ${stamp(check.at)} · ${check.ok?'Istoric confirmat':'Istoric neconfirmat'}</p>`:''}
     ${notice?'<p class="business-warning">'+notice+'</p>':''}
     ${admin&&state.failure?'<p>'+syncAdvice(state.failure)+affected(history[0])+'</p>':''}
     ${admin?`<a href="/api/snapshot" download>Descarcă raportul pentru PC (JSON)</a>
@@ -170,7 +186,7 @@ function orderImportPanel(){
   const sum=k=>rows.reduce((s,v)=>s+v[k],0);
   const delivered=sum('delivered'),cancelled=sum('cancelled');
   const stats=[['Livrate',fmt(delivered)],['Anulate',fmt(cancelled)],['Rata anulărilor',percent(ratio(cancelled,delivered+cancelled))],['Durata medie',delivered?fmt(sum('minutes')/delivered,1)+' min':'—']];
-  return `<article class="card panel orders"><h2>Livrări · date operaționale</h2>
+  return `<article class="card panel orders"><h2>${ggMark('bike')}Livrări · date operaționale</h2>
   ${orders?`<p class="note">Fișierul acoperă ${rows.length} din ${now.rows.length} zile selectate. ${rows.length!==now.rows.length?'Pentru totaluri complete, adaugă și zilele lipsă.':''}</p>
   ${rows.length?`<dl>${stats.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl><p class="note">Doar zilele din fișier. Rata anulărilor se raportează la totalul livrărilor și anulărilor. Durata medie include doar livrările finalizate.</p>`:''}`:''}
   <p class="note">Plățile Stripe nu confirmă livrarea. Folosește un CSV cu totaluri zilnice, fără date personale. Completează minutele însumate pentru toate livrările, inclusiv 0 pentru zilele fără livrări. Fișierul rămâne doar în această pagină până la reîncărcare.</p>

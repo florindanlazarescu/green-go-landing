@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {setTimeout as wait} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {reportWindow} from '../report.mjs';
-const {Miniflare}=createRequire(import.meta.url)(process.env.MINIFLARE_PATH||'miniflare');
+const {Miniflare,convertV4MiniflareOptions=options=>options}=createRequire(import.meta.url)(process.env.MINIFLARE_PATH||'miniflare');
 const path=name=>fileURLToPath(new URL('../'+name,import.meta.url));
 const origin='https://dashboard.example.invalid',team='local-test.cloudflareaccess.com';
 const aud='a'.repeat(64),kid='c'.repeat(64);
@@ -29,8 +29,35 @@ const days={d,currency:'ron',n:1,gross:1700,fees:126,refunds:0,ref_n:0,missing:0
   disputed_n:0,failed:1,other_n:0,s1:1,s2:0,s3:0,s4:0,hours:'13:1:1700'};
 const contacts={d,currency:'ron',prev_d:null,second_d:null,contacts:1,payments:1};
 const calls=[];
+const courierPath='/api/admin/courier-presence',courierToken='example-readonly-gg';
+const roster={asOf:new Date().toISOString(),couriers:[
+  {id:1,name:'Nina',online:true,available:true,email:'nina@example.invalid',phone:'+40000000000'}
+]};
+let rosterRequests=0;
+const deliveryToken='gg-read-synthetic-token';
+let deliveryRequests=0;
 async function outboundService(req){
   if(req.url==='https://'+team+'/cdn-cgi/access/certs')return Response.json({keys:[jwk]});
+  if(req.url==='https://app.green-go.ro/api/deliveries/search'){
+    deliveryRequests++;
+    assert.equal(req.method,'POST');
+    assert.equal(req.headers.get('Authorization'),'Bearer '+deliveryToken);
+    assert.equal(req.headers.get('Cookie'),null);
+    assert.equal(req.headers.get('Cf-Access-Jwt-Assertion'),null);
+    assert.deepEqual(await req.json(),{queryFilter:{AllDeliveries:{}},merchants:[],
+      statuses:['IN_PROGRESS','ACCEPTED','READY_TO_PICK','PICKED_UP']});
+    return Response.json({deliveries:[{orderId:310,status:'READY_TO_PICK',merchantId:8,
+      pickupAddress:'Strada Dialogului 90',courierName:'Teodor Test',chargedTotalCents:6500,
+      email:'no-transfer@example.invalid',customerName:'Private',creationTime:'2026-12-01T10:00:00Z'}]});
+  }
+  if(req.url==='https://app.green-go.ro'+courierPath){
+    rosterRequests++;
+    assert.equal(req.method,'GET');
+    assert.equal(req.headers.get('Authorization'),'Bearer '+courierToken);
+    assert.equal(req.headers.get('Cf-Access-Jwt-Assertion'),null);
+    assert.equal(req.headers.get('Cookie'),null);
+    return Response.json(roster);
+  }
   const url=new URL(req.url);
   assert.equal(url.origin,'https://api.stripe.com');
   assert.equal(req.headers.get('Authorization'),'Bearer rk_live_fake');
@@ -62,24 +89,71 @@ const contents=`
     return app.fetch(copy,env,ctx);
   }};
 `;
-const server=new Miniflare({
+const server=new Miniflare(convertV4MiniflareOptions({
   compatibilityDate:'2026-06-16',outboundService,
-  bindings:{OWNER_EMAIL:'owner@example.invalid',DASHBOARD_ORIGIN:'https://dashboard.example.invalid',ACCESS_TEAM_DOMAIN:team,ACCESS_AUD:aud,STRIPE_READ_KEY:'rk_live_fake',PARTNER_EMAILS:partnerEmail},
+  bindings:{DASHBOARD_ORIGIN:origin,OWNER_EMAIL:ownerEmail,ACCESS_TEAM_DOMAIN:team,ACCESS_AUD:aud,STRIPE_READ_KEY:'rk_live_fake',PARTNER_EMAILS:partnerEmail,
+    GREENGO_COURIERS_PATH:courierPath,GREENGO_COURIERS_TOKEN:courierToken,
+    GREENGO_DELIVERIES_TOKEN:deliveryToken},
   durableObjects:{REPORTS:{className:'GreenGoStore',useSQLite:true}},
   modules:[{type:'ESModule',path:path('cloud/test-entry.mjs'),contents},
-    ...['worker','access','jobs','stripe','render'].map(s=>({type:'ESModule',path:path('cloud/'+s+'.mjs')})),
-    {type:'ESModule',path:path('report.mjs')},
-    ...['sql/plati.sql','sql/clienti.sql','cloud/generated/page.txt'].map(s=>({type:'Text',path:path(s)}))]
-});
+    ...['worker','access','jobs','stripe','render','webhook','live','direct','reconcile','restaurants','orders','customers','couriers','deliveries'].map(s=>({type:'ESModule',path:path('cloud/'+s+'.mjs')})),
+    ...['report.mjs','cloud/forecast.mjs','src/forecast.mjs','src/greenfield.mjs'].map(s=>({type:'ESModule',path:path(s)})),
+    ...['sql/plati.sql','sql/clienti.sql','sql/restaurante.sql','cloud/generated/page.txt'].map(s=>({type:'Text',path:path(s)}))]
+}));
 const send=(name,method='GET',jwt=admin)=>server.dispatchFetch(origin+name,{method,headers:{
   'Cf-Access-Jwt-Assertion':jwt,'X-Green-Go':'1',Origin:origin
 }});
 const snapshotOf=html=>JSON.parse(html.match(/const SNAPSHOT = (.+);/)[1]);
 try{
   assert.equal((await server.dispatchFetch(origin+'/')).status,403);
-  for(const [name,method] of [['/','GET'],['/api/status','GET'],['/api/refresh','POST'],['/api/snapshot','GET']]){
+  for(const [name,method] of [['/','GET'],['/api/status','GET'],['/api/refresh','POST'],['/api/snapshot','GET'],['/api/orders','GET'],['/api/couriers','GET']]){
     assert.equal((await send(name,method,unlisted)).status,403);
   }
+  const rosterRoute='/api/couriers';
+  assert.equal((await send(rosterRoute+'?id=1')).status,404);
+  assert.equal((await send(rosterRoute,'POST',partner)).status,404);
+  for(const headers of [{},{'X-Green-Go':'0'},{'X-Green-Go':'1',Origin:'https://other.invalid'},
+    {'X-Green-Go':'1','Sec-Fetch-Site':'cross-site'}]){
+    const res=await server.dispatchFetch(origin+rosterRoute,{headers:{'Cf-Access-Jwt-Assertion':partner,...headers}});
+    assert.equal(res.status,403);
+  }
+  assert.equal(rosterRequests,0,'Denied requests must not fetch the roster');
+  for(const jwt of [admin,partner]){
+    const response=await send(rosterRoute,'GET',jwt);
+    assert.equal(response.status,200);
+    assert.match(response.headers.get('Cache-Control'),/private, no-store/);
+    assert.match(response.headers.get('CDN-Cache-Control'),/no-store/);
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'),null);
+    const data=await response.json();
+    assert.equal(data.asOf,roster.asOf);
+    assert.deepEqual(data.couriers,[{name:'Nina',online:true,available:true}]);
+    for(const value of [courierToken,roster.couriers[0].email,roster.couriers[0].phone]){
+      assert.ok(!JSON.stringify(data).includes(value));
+    }
+  }
+  assert.ok(rosterRequests>0);
+  assert.equal((await send('/api/deliveries','GET',unlisted)).status,403);
+  assert.equal((await send('/api/deliveries?name=test')).status,404);
+  assert.equal((await send('/api/deliveries','POST')).status,404);
+  for(const headers of [{},{'X-Green-Go':'1',Origin:'https://other.invalid'},
+    {'X-Green-Go':'1','Sec-Fetch-Site':'cross-site'}]){
+    const res=await server.dispatchFetch(origin+'/api/deliveries',{headers:{'Cf-Access-Jwt-Assertion':admin,...headers}});
+    assert.equal(res.status,403);
+  }
+  assert.equal(deliveryRequests,0);
+  for(const role of [admin,partner]){
+    const response=await send('/api/deliveries','GET',role);
+    assert.equal(response.status,200);
+    assert.match(response.headers.get('Cache-Control'),/private, no-store/);
+    const data=await response.json();
+    assert.equal(data.interval,120);
+    assert.deepEqual(data.deliveries,[{orderId:310,status:'READY_TO_PICK',restaurant:'Restaurant #8',
+      courier:'Teodor T.',amount:6500,created:'2026-12-01T10:00:00.000Z',deadline:null,pickedUp:null}]);
+    const page=await (await send('/','GET',role)).text();
+    assert.ok(page.includes('data-deliveries="true"'));
+    assert.ok(!page.includes(deliveryToken)&&!page.includes('Teodor T.'));
+  }
+  assert.equal(deliveryRequests,1);
   assert.equal((await send('/api/snapshot','GET',partner)).status,403);
   assert.equal((await send('/api/snapshot')).status,404);
   assert.deepEqual((await (await send('/api/status')).json()).history,[]);
@@ -133,7 +207,7 @@ try{
   assert.match(partnerPage,/<button[^>]*id="export"[^>]*>.*Exportă CSV/);
   assert.match(partnerPage,/\$\('#export'\)\.onclick=csv/);
   assert.doesNotMatch(partnerPage,/id="refresh"|Apasă „Actualizează”|butonul Actualizează/);
-  for(const sensitive of [partnerEmail,ownerEmail]){
+  for(const sensitive of [partnerEmail,ownerEmail,courierToken,roster.couriers[0].email,roster.couriers[0].phone]){
     assert.ok(![page,partnerPage,JSON.stringify(state)].some(body=>body.includes(sensitive)));
   }
   assert.equal((await send('/','GET',unlisted)).status,403);
@@ -141,5 +215,5 @@ try{
   assert.equal((await send('/api/refresh','POST')).status,429);
   assert.equal(calls.length,4);
   assert.equal((await server.dispatchFetch(origin+'/')).status,403);
-  console.log('OK · workerd Access, owner refresh, partner report and CSV, SQLite alarms and rate limit');
+  console.log('OK · workerd Access, private courier roster, owner refresh, partner report and CSV, SQLite alarms and rate limit');
 }finally{await server.dispose()}

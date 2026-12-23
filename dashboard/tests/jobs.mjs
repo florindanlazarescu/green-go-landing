@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 import {Jobs, isSyncHour} from '../cloud/jobs.mjs';
+import {LiveJobs} from '../cloud/live.mjs';
 import {reportWindow, validate} from '../report.mjs';
 
 const templates = Object.fromEntries([['days','plati'],['contacts','clienti']].map(([key,file]) =>
@@ -82,6 +83,116 @@ function fixture(t,results=[complete],starts=[]){
   };
   return {jobs,db,fire,calls};
 }
+
+function liveFixture(t){
+  t.mock.timers.enable({apis:['Date'],now:start});
+  const db=new Store(),calls={read:0,sql:0,poll:0};
+  const config={...env,STRIPE_DIRECT_KEY:'rk_live_mock_direct',STRIPE_WEBHOOK_SECRET:'whsec_mock'};
+  const day={...complete.days[0],amounts:'13:4200:1',identified_n:0};
+  const api={
+    async directReport(secret,now){
+      assert.equal(secret,config.STRIPE_DIRECT_KEY);
+      calls.read++;
+      const stamp=new Date(now).toISOString();
+      const {end,partialDay}=reportWindow(new Date(now));
+      return {days:[{...day}],contacts:[],end,partialDay,syncedAt:stamp,refreshed:stamp};
+    },
+    async startQueries(secret,sql){
+      assert.equal(secret,config.STRIPE_READ_KEY);
+      calls.sql++;
+      for(const q of Object.values(sql))assert.ok(q.includes("created < TIMESTAMP '2026-03-29 21:00:00'"));
+      return ids;
+    },
+    async pollQueries(){
+      calls.poll++;
+      return {done:true,refreshed:complete.refreshed,days:[{...day}],contacts:[]};
+    }
+  };
+  const get=()=>new LiveJobs(db,config,templates,api);
+  const fire=async()=>{
+    assert.notEqual(db.alarm,null);
+    t.mock.timers.tick(Math.max(0,db.alarm-Date.now()));
+    db.alarm=null;
+    await get().step();
+  };
+  return {jobs:get(),calls,db,fire,api,config};
+}
+
+test('Webhook bursts, duplicate delivery, in-flight notifications and retry-safe storage',async t=>{
+  const {jobs,db,calls,fire,api}=liveFixture(t);
+  const notify=id=>jobs.start('webhook',Date.now(),id.repeat(64));
+  db.failAlarm=true;
+  await assert.rejects(notify('a'),/ALARM_UNAVAILABLE/);
+  assert.equal(await db.get('recentEvents'),undefined);
+  db.failAlarm=false;
+  await Promise.all([notify('a'),notify('b'),notify('a')]);
+  assert.equal((await db.get('recentEvents')).length,2);
+  const direct=api.directReport;
+  api.directReport=async(...args)=>{
+    await notify('c');
+    return direct(...args);
+  };
+  await fire();
+  assert.equal((await jobs.status()).running,true);
+  await fire();
+  await notify('b');
+  assert.equal(db.alarm,null);
+  assert.equal((await jobs.status()).running,false);
+  assert.equal((await jobs.status(true)).history.length,2);
+  assert.deepEqual(calls,{read:2,sql:0,poll:0});
+  assert.equal((await db.get('snapshot')).days[0].n,1);
+});
+
+test('Daily SQL at Bucharest noon covers closed days, survives a webhook, never replaces live data',async t=>{
+  const {jobs,db,calls,fire}=liveFixture(t);
+  await jobs.start('hourly');
+  await fire();
+  await fire();
+  await jobs.start('webhook',Date.now(),'a'.repeat(64));
+  await fire();
+  const before=await db.get('snapshot');
+  await fire();
+  assert.deepEqual(await db.get('snapshot'),before);
+  assert.equal((await jobs.status(true)).reconciliation.ok,true);
+  assert.ok(!Object.hasOwn(await jobs.status(),'reconciliation'));
+  assert.equal(db.alarm,null);
+  await jobs.start('hourly',start);
+  assert.equal(db.alarm,null);
+  for(let n=1;n<=10;n++){
+    t.mock.timers.tick(start+n*3600000-Date.now());
+    await jobs.start('hourly');
+    await fire();
+  }
+  assert.deepEqual(calls,{read:12,sql:1,poll:1});
+  await jobs.start('manual');
+  await fire();
+  assert.equal((await jobs.start('manual')).failure,'WAIT');
+  assert.deepEqual(calls,{read:13,sql:1,poll:1});
+});
+
+test('Bad SQL, denied access, timeouts and transient read failures preserve last good snapshot',async t=>{
+  const {jobs,db,fire,api,config}=liveFixture(t);
+  await jobs.start('hourly');
+  await fire();
+  const original=await db.get('snapshot');
+  api.pollQueries=async()=>({done:true,days:[],contacts:[],refreshed:complete.refreshed});
+  await fire();
+  await fire();
+  assert.equal((await jobs.status(true)).reconciliation.ok,false);
+  await jobs.start('manual');
+  api.directReport=async()=>{throw Error('RETRY')};
+  for(let i=0;i<4;i++)await fire();
+  assert.equal((await jobs.status()).failure,'FAILED');
+  assert.equal(db.alarm,null);
+  await jobs.start('webhook',Date.now(),'b'.repeat(64));
+  api.directReport=async()=>{throw Error('ACCESS')};
+  await fire();
+  assert.equal((await jobs.status()).failure,'STRIPE_ACCESS');
+  assert.deepEqual(await db.get('snapshot'),original);
+  delete config.STRIPE_WEBHOOK_SECRET;
+  assert.equal((await jobs.status()).mode,'direct');
+  await assert.rejects(jobs.start('webhook',Date.now(),'b'.repeat(64)),/DISABLED/);
+});
 
 test('Eleven hourly triggers from 12:00 to 22:00 Bucharest and local midnight follow both DST changes',()=>{
   for(const [d,utcNoon,utcMidnight] of [

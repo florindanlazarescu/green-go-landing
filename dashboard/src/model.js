@@ -5,11 +5,11 @@ const move = (d,n) => new Date(stamp(d)+dayMs*n).toISOString().slice(0,10);
 const span = (a,b) => Math.round((stamp(b)-stamp(a))/dayMs)+1;
 const weekday = d => (new Date(stamp(d)).getUTCDay()+6)%7;
 const firstDay = SNAPSHOT.days[0].d, lastDay = SNAPSHOT.end;
-// lastDay is the last complete calendar day. The partial day is opt-in.
+// lastDay is always complete. The 14-day preset may include one partial day.
 const partialDay = SNAPSHOT.partialDay;
 const roCalendar = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Bucharest'});
-const hasToday = () => partialDay===roCalendar.format(new Date());
-const availableEnd = () => hasToday()?partialDay:lastDay;
+const hasToday = (at=new Date()) => partialDay===roCalendar.format(at);
+const availableEnd = (at=new Date()) => partialDay&&partialDay<=roCalendar.format(at)?partialDay:lastDay;
 const roTime=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Bucharest',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function coveredHours(d){
   if(d===partialDay)return Number(roTime.format(new Date(SNAPSHOT.refreshed)).slice(0,2));
@@ -25,15 +25,51 @@ function sameHourComparison(d){
       const [h,count,value]=entry.split(':').map(Number);
       if(h<through){n+=count;gross+=value}
     }
-    return {d:day,n,gross,avg:ratio(gross,n)};
+    return {d:day,n,gross,median:paymentMedian([sourceDays.get(day)],0,through)};
   };
   return {today:slice(d),prior:slice(prior),through};
 }
-function presetRange(key){
-  if(key==='today')return hasToday()?[partialDay,partialDay]:null;
-  return [key==='all'?firstDay:move(lastDay,1-Number(key)),lastDay];
+function fortnightEnd(at=new Date()){
+  // Keep the last observed evening after midnight until the next report
+  // supplies the full day. Never insert an unobserved day as zero payments.
+  const date=roCalendar.format(at);
+  if(partialDay && (partialDay<date || (partialDay===date && roTime.format(at)>='21:00')))return partialDay;
+  return lastDay;
+}
+function presetRange(key,at=new Date()){
+  if(key==='today')return hasToday(at)?[partialDay,partialDay]:null;
+  const end=String(key)==='14'?fortnightEnd(at):lastDay;
+  return [key==='all'?firstDay:move(end,1-Number(key)),end];
 }
 const sourceDays = new Map(SNAPSHOT.days.map(r=>[r.d,r]));
+// Stripe groups equal captured amounts per local hour. Pool the frequencies
+// across the selected rows, never the daily medians. Monetary units are bani.
+const groupedAmounts=new Map(SNAPSHOT.days.filter(r=>r.amounts).map(r=>[
+  r.d,r.amounts.split(',').map(part=>part.split(':').map(Number))
+]));
+function paymentMedian(rows,fromHour=0,untilHour=24){
+  const counts=new Map();
+  let n=0;
+  for(const row of rows){
+    if(!row?.n)continue;
+    const groups=groupedAmounts.get(row.d);
+    if(!groups)return null; // Historical snapshots have only hourly sums.
+    for(const [h,amount,count] of groups){
+      if(h<fromHour||h>=untilHour)continue;
+      counts.set(amount,(counts.get(amount)||0)+count);
+      n+=count;
+    }
+  }
+  if(!n)return null;
+  const left=Math.floor((n-1)/2),right=Math.floor(n/2);
+  let seen=0,lower;
+  for(const amount of Array.from(counts.keys()).sort((a,b)=>a-b)){
+    seen+=counts.get(amount);
+    if(seen>left&&lower===undefined)lower=amount;
+    if(seen>right)return lower===amount?amount:(lower+amount)/2;
+  }
+  return null;
+}
 const monthNames = ['ian.','feb.','mar.','apr.','mai','iun.','iul.','aug.','sept.','oct.','nov.','dec.'];
 const weekdays = ['Luni','Marți','Miercuri','Joi','Vineri','Sâmbătă','Duminică'];
 const shortNames = ['Lun','Mar','Mie','Joi','Vin','Sâm','Dum'];
@@ -45,13 +81,14 @@ function interval(a,b,year=false) {
 }
 const fmt = (val,k=0) => val==null ? '—' : new Intl.NumberFormat('ro-RO',{minimumFractionDigits:k,maximumFractionDigits:k,useGrouping:'always'}).format(val);
 const cash = cents => cents==null?'—':fmt(cents/100,2)+' lei';
+const medianCash = cents => cents==null||Number.isInteger(cents)?cash(cents):fmt(cents/100,3)+' lei';
 const percent = v => v==null?'—':fmt(v*100,1)+'%';
 const ratio = (x,y) => y>0 ? x/y : null;
 const difference = (x,y) => y>0 && x!=null ? (x-y)/y : null;
 const counters = ['n','gross','refunds','ref_n','fees','missing','identified_n','disputed_n','failed','other_n','s1','s2','s3','s4'];
 const init = () => Object.fromEntries(counters.map(k=>[k,0]));
-function amounts(row) {
-  row.avg = ratio(row.gross,row.n);
+function amounts(row,rows=[row]) {
+  row.median = paymentMedian(rows);
   row.net = row.missing ? null : row.gross-row.refunds-row.fees;
   if(row.missing) row.fees=null;
   row.success = ratio(row.n,row.n+row.failed);
@@ -61,7 +98,7 @@ function amounts(row) {
 function summarize(rows) {
   const sums = init();
   for(const r of rows) for(const k of counters) sums[k]+=r[k]??0;
-  return amounts(sums);
+  return amounts(sums,rows);
 }
 function customerRetention(window,entry,days) {
   if (!window || entry.next_d===undefined) return null;

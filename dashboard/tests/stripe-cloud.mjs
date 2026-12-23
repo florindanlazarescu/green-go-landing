@@ -85,6 +85,25 @@ test('Rejects partial results, extra columns, mixed environments, identity chang
   }
 });
 
+test('daily amount groups survive pagination, including null for failed-only days',async()=>{
+  const first={...day,amounts:'10:3900:1'};
+  const last={...day,d:input.end,n:'0',gross:'0',fees:'0',identified_n:'0',failed:'1',
+    s1:'0',hours:null,amounts:null};
+  const result=async second=>pollQueries(key,state,async url=>{
+    if(url.includes(state.contacts)) return Response.json(page(state.contacts,contact));
+    const more=new URL(url).searchParams.has('page');
+    return Response.json(page(state.days,more?second:first,more?null:base+'/'+state.days+'?page=x',2));
+  });
+  const {done,...snapshot}=await result(last);
+  assert.equal(done,true);
+  validate({...snapshot,end:input.end});
+  assert.equal(snapshot.days[0].amounts,first.amounts);
+  assert.equal(snapshot.days[1].amounts,null);
+  for(const bad of [{...day,d:input.end},{...last,amounts:1},{...last,unexpected:'value'}]){
+    await assert.rejects(result(bad),{message:'INCOMPLETE'});
+  }
+});
+
 test('extended customer rows retain only calendar dates and integer aggregates across pages',async()=>{
   const next={...detailed,d:input.end,prev_d:day.d};
   const first={...detailed,next_d:input.end,second_d:input.end};

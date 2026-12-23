@@ -63,6 +63,19 @@ nav button[aria-current]:after{content:"";position:absolute;height:3px;border-ra
 .k-title,.big,.k-bottom{position:relative}
 .k-title{font-size:14px;line-height:1.25;gap:10px;color:#53645f;font-weight:650;letter-spacing:-.012em}
 .k-icon{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;flex-shrink:0;background:var(--tint);color:var(--icon)}
+.gg-mark{display:inline-grid;place-items:center;flex:none;vertical-align:middle;width:var(--gg-box,32px);height:var(--gg-box,32px);border-radius:9px;color:#007951;background:color-mix(in srgb,currentColor 11%,white)}
+.gg-mark>.gg-icon{width:var(--gg-size,19px);height:var(--gg-size,19px)}
+.gg-mark:is(.gg-user,.gg-bag,.gg-card){color:#2374d5}
+.gg-mark:is(.gg-star,.gg-coins){color:#b27504}
+.gg-mark.gg-gem{color:#0086a4}
+.gg-mark:is(.gg-hour,.gg-part,.gg-time){color:#af540d}
+.gg-mark:is(.gg-pause,.gg-flag,.gg-fall){color:#bd413e}
+.gg-mark:is(.gg-refund,.gg-tot,.gg-calendar){color:#7452c7}
+.k0 .gg-mark{background:#ffffff1a;color:#d0f9b9}
+.activity-head{flex-wrap:wrap}
+.activity-head .switch button{padding:4px 9px 4px 5px;gap:6px}
+.activity-head .gg-mark{--gg-box:24px;--gg-size:16px;border-radius:7px}
+.activity-peak,.orders h2{display:flex;align-items:center;gap:9px}
 .k0 .k-icon{background:#ffffff1a;color:#d0f9b9}
 .k0 .k-title{color:#eaf8ef}
 .big{font-size:clamp(26px,2.35vw,35px);line-height:1.16;font-weight:790;letter-spacing:-.048em;white-space:nowrap}
@@ -239,7 +252,13 @@ input{display:block;width:100%;min-width:0;padding:10px;border:1px solid #d5ded9
   .k-title{font-size:13px;gap:8px}
   .split:not(.equal){grid-template-columns:minmax(0,1.8fr) minmax(295px,1fr)}
 }
-@media(max-width:1050px){
+@media(min-width:1181px) and (max-width:1320px){
+  nav{gap:15px}
+  nav button{gap:6px;font-size:13px}
+  .sync-group{gap:9px}
+  .top{gap:12px}
+}
+@media(max-width:1180px){
   .top{height:auto;flex-wrap:wrap;padding-top:14px;gap:10px}
   nav{order:3;flex:0 0 100%;height:46px;justify-content:space-between}
 }
@@ -300,6 +319,9 @@ input{display:block;width:100%;min-width:0;padding:10px;border:1px solid #d5ded9
   .card{border-radius:15px}
   .k-title{font-size:11.6px;gap:6px}
   .k-icon{width:25px;height:25px;border-radius:7px}
+  .k-title .gg-mark{--gg-box:25px;--gg-size:16px;border-radius:7px}
+  .activity-head .switch{width:100%}
+  .activity-head .switch button{flex:1}
   .k-icon svg{width:15px}
   .big{font-size:clamp(20px,5.75vw,27px)}
   .spark{width:40%;height:30px}
@@ -346,6 +368,39 @@ input{display:block;width:100%;min-width:0;padding:10px;border:1px solid #d5ded9
   .chart-menu h2{max-width:170px}
   .fields{grid-template-columns:1fr}
   .source{gap:7px}
+}
+@media(max-width:620px){
+  nav{height:55px;gap:2px}
+  nav button{display:flex;flex-direction:column;justify-content:center;align-items:center;font-size:clamp(10px,2.77vw,12px);gap:4px;padding:0}
+  nav button svg{display:block;width:17px;height:17px}
+}
+/* Keep the seven hosted destinations visible alongside the sync controls. */
+body[data-empty=false] .top{gap:12px}
+body[data-empty=false] .sync-group{gap:9px}
+body[data-empty=false] nav{flex:1;justify-content:center;gap:clamp(2px,.55vw,10px)}
+body[data-empty=false] nav button{flex-direction:column;gap:4px;padding:0 9px;font-size:13px;border-radius:10px 10px 0 0}
+body[data-empty=false] nav svg{display:block;width:20px;height:20px}
+body[data-empty=false] nav button[aria-current]{background:#f0f9f5;color:#007951}
+@media(min-width:1181px) and (max-width:1320px){
+  body[data-empty=false] nav{gap:2px}
+  body[data-empty=false] nav button{padding-inline:4px;font-size:12px}
+}
+@media(max-width:1180px){
+  body[data-empty=false] nav{flex:0 0 100%;height:60px;justify-content:space-between}
+  body[data-empty=false] nav button{flex:auto;padding-inline:3px}
+}
+@media(max-width:700px){
+  body[data-empty=false] nav button{font-size:12px}
+}
+@media(max-width:620px){
+  body[data-empty=false] nav{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));height:108px;grid-template-rows:repeat(2,1fr);gap:0}
+  body[data-empty=false] nav button{grid-column:span 3;padding:0;font-size:clamp(10px,2.7vw,12px)}
+  body[data-empty=false] nav button:nth-child(n+5){grid-column:span 4}
+  body[data-empty=false] nav svg{width:18px;height:18px}
+}
+@media(max-width:370px){
+  body[data-empty=false] nav button:nth-child(2){grid-column:span 4}
+  body[data-empty=false] nav button:nth-child(3){grid-column:span 2}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media print{header,.actions,.switch,.help,.link,footer button,.pagination{display:none}.wrap{width:100%}.card{break-inside:avoid}body{background:white;print-color-adjust:exact}}
