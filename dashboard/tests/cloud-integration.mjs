@@ -29,15 +29,31 @@ const days={d,currency:'ron',n:1,gross:1700,fees:126,refunds:0,ref_n:0,missing:0
   disputed_n:0,failed:1,other_n:0,s1:1,s2:0,s3:0,s4:0,hours:'13:1:1700'};
 const contacts={d,currency:'ron',prev_d:null,second_d:null,contacts:1,payments:1};
 const calls=[];
-const courierPath='/api/admin/courier-presence',courierToken='example-readonly-gg';
+// Retired secrets stay bound to prove that the Worker ignores them.
+const legacyPath='/api/admin/courier-presence',legacyToken='example-readonly-gg';
 const roster={asOf:new Date().toISOString(),couriers:[
-  {id:1,name:'Nina',online:true,available:true,email:'nina@example.invalid',phone:'+40000000000'}
+  {id:1,name:'Nina',online:false,available:true,email:'nina@example.invalid',phone:'+40000000000'},
+  {id:2,name:'Teodor  Ionescu',online:true,available:false}
 ]};
-let rosterRequests=0;
-const deliveryToken='gg-read-synthetic-token';
-let deliveryRequests=0;
+let rosterRequests=0,countRequests=0;
+const adminEmail='dashboard-service@example.invalid',adminPassword='synthetic "admin" pässword';
+const sessionExpiry=Math.floor(Date.now()/1000)+3600;
+const deliveryToken=b64({alg:'HS256'})+'.'+b64({sub:'99',exp:sessionExpiry})+'.synthetic-signature';
+let deliveryRequests=0,logins=0;
 async function outboundService(req){
+  assert.ok(!req.url.includes(legacyPath)&&!(req.headers.get('Authorization')||'').includes(legacyToken));
   if(req.url==='https://'+team+'/cdn-cgi/access/certs')return Response.json({keys:[jwk]});
+  if(req.url==='https://app.green-go.ro/api/users/login'){
+    logins++;
+    assert.equal(req.method,'POST');
+    assert.equal(req.headers.get('Content-Type'),'application/json');
+    assert.equal(req.headers.get('Authorization'),null);
+    assert.equal(req.headers.get('Cookie'),null);
+    assert.equal(req.headers.get('Cf-Access-Jwt-Assertion'),null);
+    const {email,password}=await req.json();
+    if(email!==adminEmail||password!==adminPassword)return Response.json({message:'Invalid credentials'},{status:401});
+    return Response.json({action:'authenticated',token:deliveryToken,userToken:{token:deliveryToken,expires:sessionExpiry}});
+  }
   if(req.url==='https://app.green-go.ro/api/deliveries/search'){
     deliveryRequests++;
     assert.equal(req.method,'POST');
@@ -50,10 +66,16 @@ async function outboundService(req){
       pickupAddress:'Strada Dialogului 90',courierName:'Teodor Test',chargedTotalCents:6500,
       email:'no-transfer@example.invalid',customerName:'Private',creationTime:'2026-12-01T10:00:00Z'}]});
   }
-  if(req.url==='https://app.green-go.ro'+courierPath){
+  if(req.url==='https://app.green-go.ro/api/users/available-couriers'){
+    countRequests++;
+    assert.equal(req.method,'GET');
+    assert.equal(req.headers.get('Authorization'),null);
+    return Response.json(3);
+  }
+  if(req.url==='https://app.green-go.ro/api/admin/couriers'){
     rosterRequests++;
     assert.equal(req.method,'GET');
-    assert.equal(req.headers.get('Authorization'),'Bearer '+courierToken);
+    assert.equal(req.headers.get('Authorization'),'Bearer '+deliveryToken);
     assert.equal(req.headers.get('Cf-Access-Jwt-Assertion'),null);
     assert.equal(req.headers.get('Cookie'),null);
     return Response.json(roster);
@@ -89,20 +111,45 @@ const contents=`
     return app.fetch(copy,env,ctx);
   }};
 `;
-const server=new Miniflare(convertV4MiniflareOptions({
+const start=password=>new Miniflare(convertV4MiniflareOptions({
   compatibilityDate:'2026-06-16',outboundService,
   bindings:{DASHBOARD_ORIGIN:origin,OWNER_EMAIL:ownerEmail,ACCESS_TEAM_DOMAIN:team,ACCESS_AUD:aud,STRIPE_READ_KEY:'rk_live_fake',PARTNER_EMAILS:partnerEmail,
-    GREENGO_COURIERS_PATH:courierPath,GREENGO_COURIERS_TOKEN:courierToken,
-    GREENGO_DELIVERIES_TOKEN:deliveryToken},
+    GREENGO_COURIERS_PATH:legacyPath,GREENGO_COURIERS_TOKEN:legacyToken,
+    GREENGO_ADMIN_EMAIL:adminEmail,GREENGO_ADMIN_PASSWORD:password},
   durableObjects:{REPORTS:{className:'GreenGoStore',useSQLite:true}},
   modules:[{type:'ESModule',path:path('cloud/test-entry.mjs'),contents},
-    ...['worker','access','jobs','stripe','render','webhook','live','direct','reconcile','restaurants','orders','customers','couriers','deliveries'].map(s=>({type:'ESModule',path:path('cloud/'+s+'.mjs')})),
+    ...['worker','access','jobs','stripe','render','webhook','live','direct','reconcile','restaurants','orders','customers','couriers','deliveries','backend-auth'].map(s=>({type:'ESModule',path:path('cloud/'+s+'.mjs')})),
     ...['report.mjs','cloud/forecast.mjs','src/forecast.mjs','src/greenfield.mjs'].map(s=>({type:'ESModule',path:path(s)})),
     ...['sql/plati.sql','sql/clienti.sql','sql/restaurante.sql','cloud/generated/page.txt'].map(s=>({type:'Text',path:path(s)}))]
 }));
-const send=(name,method='GET',jwt=admin)=>server.dispatchFetch(origin+name,{method,headers:{
+const request=(target,name,method,jwt)=>target.dispatchFetch(origin+name,{method,headers:{
   'Cf-Access-Jwt-Assertion':jwt,'X-Green-Go':'1',Origin:origin
 }});
+// A cold start with a rejected admin login: the delivery panel is unavailable, never empty.
+{
+  const rejected=start('wrong password');
+  try{
+    for(const role of [admin,partner]){
+      const response=await request(rejected,'/api/deliveries','GET',role);
+      assert.equal(response.status,503);
+      assert.ok(!(await response.text()).includes('deliveries'));
+    }
+    assert.ok((await (await request(rejected,'/','GET',admin)).text()).includes('data-deliveries="true"'));
+    // The courier panel falls back to the public checkout number during the back-off.
+    const couriers=await request(rejected,'/api/couriers','GET',admin);
+    assert.equal(couriers.status,200);
+    const fallback=await couriers.json();
+    assert.deepEqual(Object.keys(fallback).sort(),['asOf','available','rosterUnavailable']);
+    assert.equal(fallback.available,3);
+    assert.equal(fallback.rosterUnavailable,true);
+    assert.equal(logins,1,'A failed login backs off instead of retrying on every read');
+    assert.equal(deliveryRequests+rosterRequests,0);
+    assert.equal(countRequests,1);
+  }finally{await rejected.dispose()}
+  logins=countRequests=0;
+}
+const server=start(adminPassword);
+const send=(name,method='GET',jwt=admin)=>request(server,name,method,jwt);
 const snapshotOf=html=>JSON.parse(html.match(/const SNAPSHOT = (.+);/)[1]);
 try{
   assert.equal((await server.dispatchFetch(origin+'/')).status,403);
@@ -117,7 +164,7 @@ try{
     const res=await server.dispatchFetch(origin+rosterRoute,{headers:{'Cf-Access-Jwt-Assertion':partner,...headers}});
     assert.equal(res.status,403);
   }
-  assert.equal(rosterRequests,0,'Denied requests must not fetch the roster');
+  assert.equal(rosterRequests+logins,0,'Denied requests must not log in or fetch the roster');
   for(const jwt of [admin,partner]){
     const response=await send(rosterRoute,'GET',jwt);
     assert.equal(response.status,200);
@@ -126,12 +173,14 @@ try{
     assert.equal(response.headers.get('Access-Control-Allow-Origin'),null);
     const data=await response.json();
     assert.equal(data.asOf,roster.asOf);
-    assert.deepEqual(data.couriers,[{name:'Nina',online:true,available:true}]);
-    for(const value of [courierToken,roster.couriers[0].email,roster.couriers[0].phone]){
+    assert.deepEqual(data.couriers,[{name:'Nina',available:true},{name:'Teodor I.',available:false}]);
+    for(const value of [legacyToken,deliveryToken,adminEmail,adminPassword,'Ionescu','online',roster.couriers[0].email,roster.couriers[0].phone]){
       assert.ok(!JSON.stringify(data).includes(value));
     }
   }
   assert.ok(rosterRequests>0);
+  assert.equal(countRequests,0,'A valid roster does not need the public number');
+  assert.equal(logins,1,'The roster read opens the shared admin session');
   assert.equal((await send('/api/deliveries','GET',unlisted)).status,403);
   assert.equal((await send('/api/deliveries?name=test')).status,404);
   assert.equal((await send('/api/deliveries','POST')).status,404);
@@ -140,7 +189,8 @@ try{
     const res=await server.dispatchFetch(origin+'/api/deliveries',{headers:{'Cf-Access-Jwt-Assertion':admin,...headers}});
     assert.equal(res.status,403);
   }
-  assert.equal(deliveryRequests,0);
+  assert.equal(deliveryRequests,0,'Denied requests must not search');
+  assert.equal(logins,1,'Denied requests must not log in again');
   for(const role of [admin,partner]){
     const response=await send('/api/deliveries','GET',role);
     assert.equal(response.status,200);
@@ -151,9 +201,11 @@ try{
       courier:'Teodor T.',amount:6500,created:'2026-12-01T10:00:00.000Z',deadline:null,pickedUp:null}]);
     const page=await (await send('/','GET',role)).text();
     assert.ok(page.includes('data-deliveries="true"'));
-    assert.ok(!page.includes(deliveryToken)&&!page.includes('Teodor T.'));
+    assert.ok(![deliveryToken,adminPassword,adminEmail,'Teodor T.'].some(value=>page.includes(value)));
+    assert.ok(![deliveryToken,adminPassword,adminEmail].some(value=>JSON.stringify(data).includes(value)));
   }
   assert.equal(deliveryRequests,1);
+  assert.equal(logins,1,'Couriers and deliveries share one admin login after a cold start');
   assert.equal((await send('/api/snapshot','GET',partner)).status,403);
   assert.equal((await send('/api/snapshot')).status,404);
   assert.deepEqual((await (await send('/api/status')).json()).history,[]);
@@ -207,13 +259,14 @@ try{
   assert.match(partnerPage,/<button[^>]*id="export"[^>]*>.*Exportă CSV/);
   assert.match(partnerPage,/\$\('#export'\)\.onclick=csv/);
   assert.doesNotMatch(partnerPage,/id="refresh"|Apasă „Actualizează”|butonul Actualizează/);
-  for(const sensitive of [partnerEmail,ownerEmail,courierToken,roster.couriers[0].email,roster.couriers[0].phone]){
+  for(const sensitive of [partnerEmail,ownerEmail,legacyToken,deliveryToken,adminPassword,adminEmail,roster.couriers[0].email,roster.couriers[0].phone]){
     assert.ok(![page,partnerPage,JSON.stringify(state)].some(body=>body.includes(sensitive)));
   }
   assert.equal((await send('/','GET',unlisted)).status,403);
   assert.equal((await send('/api/refresh','POST',partner)).status,403);
   assert.equal((await send('/api/refresh','POST')).status,429);
   assert.equal(calls.length,4);
+  assert.equal(logins,1,'The admin session is reused for the lifetime of the Durable Object');
   assert.equal((await server.dispatchFetch(origin+'/')).status,403);
-  console.log('OK · workerd Access, private courier roster, owner refresh, partner report and CSV, SQLite alarms and rate limit');
+  console.log('OK · workerd Access, admin backend login, private courier roster, owner refresh, partner report and CSV, SQLite alarms and rate limit');
 }finally{await server.dispose()}

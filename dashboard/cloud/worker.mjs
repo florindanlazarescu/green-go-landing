@@ -10,14 +10,17 @@ import {authorize} from './access.mjs';
 import {render} from './render.mjs';
 import {CourierFeed} from './couriers.mjs';
 import {DeliveryFeed,deliveriesEnabled,deliveryInterval} from './deliveries.mjs';
+import {createBackendAuth} from './backend-auth.mjs';
 
 export class GreenGoStore extends DurableObject {
   constructor(ctx,env){
     super(ctx,env);
     const Runner=directEnabled(env)?LiveJobs:Jobs;
     this.jobs=new Runner(ctx.storage,env,{days,contacts,restaurants});
-    this.fleet=new CourierFeed(env);
-    this.activeOrders=new DeliveryFeed(env);
+    // One admin session per Durable Object, shared by both backend feeds.
+    this.auth=createBackendAuth(env);
+    this.fleet=new CourierFeed(env,this.auth);
+    this.activeOrders=new DeliveryFeed(env,this.auth);
   }
   async snapshot(){return await this.ctx.storage.get('snapshot')||null}
   async orders(){return this.jobs instanceof LiveJobs?this.jobs.orders():null}

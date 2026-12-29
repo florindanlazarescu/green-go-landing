@@ -45,20 +45,19 @@ function watchCouriers(panel,signal,denied){
     }
     if(!Array.isArray(feed.couriers))throw Error();
     const names=document.createElement('ul');
-    let online=0,ready=0;
+    let ready=0;
     for(const c of feed.couriers){
-      if(![true,null].includes(c.online)||typeof c.available!=='boolean'||typeof c.name!=='string')throw Error();
-      if(c.online)online++;
-      if(c.online&&c.available)ready++;
+      if(typeof c?.available!=='boolean'||typeof c.name!=='string')throw Error();
+      if(c.available)ready++;
       const item=document.createElement('li'),label=document.createElement('span');
-      item.className=!c.online?'fleet-unknown':c.available?'fleet-ready':'fleet-paused';
-      label.textContent=!c.online?'Disponibil · conexiune neconfirmată':c.available?'Disponibil':'Indisponibil';
+      item.className=c.available?'fleet-ready':'fleet-paused';
+      label.textContent=c.available?'Disponibil':'Indisponibil';
       item.append(c.name,label);
       names.append(item);
     }
     show(names.childElementCount?'ready':'empty',
-      `<div class="fleet-top"><h2>Curieri online confirmați</h2><strong data-online-count>${fmt(online)}</strong>
-        <span>Online și disponibili</span>${available(ready)}</div>${names.childElementCount?names.outerHTML:''}`,at);
+      `<div class="fleet-top"><h2>Curieri disponibili</h2>${available(ready)}</div>
+        <p>Disponibilitate declarată în aplicația GreenGO</p>${names.childElementCount?names.outerHTML:''}`,at);
   }
   function stopPoll(){
     clearTimeout(timer);

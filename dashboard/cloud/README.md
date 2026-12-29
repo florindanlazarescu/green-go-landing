@@ -29,14 +29,14 @@ Ruta privată GET `/api/customers?from=AAAA-LL-ZZ&to=AAAA-LL-ZZ` este disponibil
 
 ## Comenzi LIVE
 
-În **Comenzi LIVE** poți comuta între „În lucru” și „Plăți Stripe”. Orele sunt cele ale României. Cardul de curieri se verifică separat, la 15 secunde. O listă nominală expiră la 45 de secunde de la momentul raportării. [Detalii despre sursele de disponibilitate și prezență](curieri-backend.md).
+În **Comenzi LIVE** poți comuta între „În lucru” și „Plăți Stripe”. Orele sunt cele ale României. Cardul de curieri se verifică separat, la 15 secunde. O listă nominală expiră la 45 de secunde de la momentul raportării. [Detalii despre sursele de disponibilitate](curieri-backend.md).
 
 ### În lucru
 
 Această vedere devine implicită după configurarea accesului la livrări. Cât timp accesul lipsește, pagina deschide plățile și explică în „În lucru” de ce lipsesc comenzile. Doar o listă validă, fără comenzi, afișează zero.
 
-1. Confirmați că backendul de producție acceptă un token tehnic limitat la citire pe `POST https://app.green-go.ro/api/deliveries/search`. Căutarea folosește filtrul `AllDeliveries` și stările active din Administrare. Nu acordați permisiuni de modificare sau o sesiune individuală de administrator.
-2. Introduceți tokenul în Cloudflare ca secret `GREENGO_DELIVERIES_TOKEN` în Workerul privat. Nu îl scrieți în fișiere sau mesaje. În lipsa secretului, serverul nu interoghează aplicația de livrări. Eliminarea secretului dezactivează integrarea.
+1. Cereți echipei backend un cont de serviciu dedicat, cu rol Admin, fără OTP, folosit doar de acest Worker (procedura este în `INTEGRATIONS.md` din backend). Workerul se autentifică o dată prin `POST https://app.green-go.ro/api/users/login`, păstrează sesiunea doar în memorie și o reînnoiește cu 5 minute înainte de expirare. Căutarea comenzilor (`POST /api/deliveries/search`) folosește filtrul `AllDeliveries` și stările active din Administrare.
+2. Introduceți în Cloudflare, ca secrete ale Workerului privat, `GREENGO_ADMIN_EMAIL` și `GREENGO_ADMIN_PASSWORD`. Nu le scrieți în fișiere sau mesaje. Dacă lipsește oricare dintre ele, serverul nu interoghează aplicația de livrări. Dacă autentificarea eșuează, „În lucru” apare indisponibil (nu gol), iar Workerul reîncearcă după 60 s. Eliminarea secretelor dezactivează integrarea.
 3. Intervalul implicit este de 120 s, ca în aplicația Android. Doar după confirmarea frecvenței de către echipa backend, variabila `GREENGO_DELIVERIES_INTERVAL` cu valoarea `15` permite verificarea la 15 s. `merchantName` este preferat pentru denumirea restaurantului. Activați `GREENGO_PICKUP_IS_NAME=true` numai dacă echipa confirmă că `pickupAddress` este denumirea comercială. Altfel, în lipsa numelui se folosește ID-ul restaurantului.
 4. Verificați numărul de comenzi în fiecare etapă, o ridicare întârziată și o comandă fără curier în raport cu Administrare, la aceeași oră. Comenzile de ieri încă active rămân în listă. Totalul sumelor este marcat incomplet dacă lipsește o valoare.
 

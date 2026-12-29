@@ -70,7 +70,7 @@ async function run(live){
       STRIPE_READ_KEY:sqlKey,STRIPE_DIRECT_KEY:directKey,...(live?{STRIPE_WEBHOOK_SECRET:secret}:{})},
     durableObjects:{REPORTS:{className:'GreenGoStore',useSQLite:true}},
     modules:[{type:'ESModule',path:path('cloud/test-live-entry.mjs'),contents},
-      ...['worker','access','jobs','stripe','render','webhook','live','direct','reconcile','restaurants','orders','customers','couriers','deliveries'].map(s=>({type:'ESModule',path:path('cloud/'+s+'.mjs')})),
+      ...['worker','access','jobs','stripe','render','webhook','live','direct','reconcile','restaurants','orders','customers','couriers','deliveries','backend-auth'].map(s=>({type:'ESModule',path:path('cloud/'+s+'.mjs')})),
       ...['report.mjs','cloud/forecast.mjs','src/forecast.mjs','src/greenfield.mjs'].map(s=>({type:'ESModule',path:path(s)})),
       ...['sql/plati.sql','sql/clienti.sql','sql/restaurante.sql','cloud/generated/page.txt'].map(s=>({type:'Text',path:path(s)}))],
     async outboundService(req){

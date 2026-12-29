@@ -1,3 +1,5 @@
+import {adminEnabled,createBackendAuth} from './backend-auth.mjs';
+
 // Match the Android admin screen's unpaginated active-order search. No date
 // filter: an open order from yesterday must remain visible after midnight.
 const endpoint='https://app.green-go.ro/api/deliveries/search';
@@ -10,8 +12,7 @@ const localClock=new Intl.DateTimeFormat('sv-SE',{
 });
 
 export function deliveriesEnabled(env){
-  const token=env?.GREENGO_DELIVERIES_TOKEN;
-  return typeof token==='string'&&/^[A-Za-z0-9._~+/-]+=*$/.test(token);
+  return adminEnabled(env);
 }
 export function deliveryInterval(env){
   return env?.GREENGO_DELIVERIES_INTERVAL==='15'?15:120;
@@ -77,12 +78,12 @@ function normalize(batch,pickupIsName){
   return {asOf:new Date(Date.now()).toISOString(),deliveries};
 }
 
-async function load(env){
-  const res=await fetch(endpoint,{
+async function load(env,auth){
+  const res=await auth.authorizedFetch(endpoint,{
     method:'POST',body,redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(8000),
-    headers:{Accept:'application/json','Content-Type':'application/json',
-      Authorization:'Bearer '+env.GREENGO_DELIVERIES_TOKEN}
+    headers:{Accept:'application/json','Content-Type':'application/json'}
   });
+  if(!res)return null;
   if(res.status!==200||res.redirected||res.headers.has('content-range')||
     !/^application\/json(?:\s*;|$)/i.test(res.headers.get('content-type')||'')){
     await res.body?.cancel();
@@ -95,16 +96,17 @@ async function load(env){
 // pass an upstream failure off as a successful response with no active orders.
 export class DeliveryFeed {
   #env;
+  #auth;
   #pending;
   #snapshot;
   #until=0;
-  constructor(env){this.#env=env}
+  constructor(env,auth=createBackendAuth(env)){this.#env=env;this.#auth=auth}
   async read(){
     if(!deliveriesEnabled(this.#env))return {configured:false};
     if(this.#pending)return this.#pending;
     if(this.#snapshot&&Date.now()<this.#until)return this.#snapshot;
     this.#snapshot=null;
-    this.#pending=load(this.#env).catch(()=>null).then(result=>{
+    this.#pending=load(this.#env,this.#auth).catch(()=>null).then(result=>{
       if(result){
         this.#snapshot=result;
         this.#until=Date.now()+(deliveryInterval(this.#env)===15?14000:115000);

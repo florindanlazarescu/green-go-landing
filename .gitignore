@@ -21,3 +21,5 @@ dist/
 
 # Poze private, nu se publică
 .tmp_whatsapp_images/
+_mapping/
+*.pre-mapping.bak

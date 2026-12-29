@@ -26,9 +26,9 @@ const client={client:'Andrei Popescu',email:'andrei@example.invalid',customerKey
 const bistro={restaurantKey:'r-'+'1'.repeat(16),restaurant:'Bistro & Grădină'};
 const cafe={restaurantKey:'r-'+'2'.repeat(16),restaurant:'Krepe Cafe'};
 const couriers=[
-  {name:'Daria',online:true,available:true},
-  {name:'Victor',online:true,available:false},
-  {name:'Mihai',online:null,available:true}
+  {name:'Daria P.',available:true},
+  {name:'Victor',available:false},
+  {name:'Mihai I.',available:true}
 ];
 const courierNames=/\b(?:Daria|Victor|Mihai)\b/;
 function workOrders(asOf){
@@ -158,6 +158,9 @@ try{
           const age=courierMode==='expired'?46000:courierMode==='expiring'?43000:0;
           const asOf=new Date(Date.parse(browserTime)-age).toISOString();
           const json=typeof courierMode==='number'?{asOf,available:courierMode}:
+            courierMode==='fallback'?{asOf,available:2,rosterUnavailable:true}:
+            // A pre-change Worker shape without availability must not render as a roster.
+            courierMode==='legacy'?{asOf,couriers:[{name:'Daria',online:true}]}:
             {asOf,couriers:courierMode==='empty'?[]:couriers};
           return route.fulfill({headers:{'Cache-Control':'private, no-store'},json});
         }
@@ -216,28 +219,32 @@ try{
     const checkRoster=async()=>{
       await page.waitForSelector('#live-couriers[data-state="ready"]');
       const roster=await panel.innerText();
-      for(const courier of couriers)assert.ok(roster.includes(courier.name),courier.name);
-      assert.match(roster,/necunoscut|neconfirmat|neprecizat|fără stare|indisponibil/i);
-      assert.equal((await panel.locator('[data-online-count]').innerText()).trim(),'2');
-      assert.equal((await panel.locator('[data-available-count]').innerText()).trim(),'1');
+      const items=await panel.locator('li').evaluateAll(list=>list.map(li=>[li.className,li.textContent]));
+      assert.deepEqual(items,couriers.map(c=>c.available?['fleet-ready',c.name+'Disponibil']:['fleet-paused',c.name+'Indisponibil']));
+      assert.match(roster,/Curieri disponibili/);
+      assert.match(roster,/Disponibilitate declarată în aplicația GreenGO/);
+      assert.doesNotMatch(roster,/online|neconfirmat/i);
+      assert.equal(await panel.locator('[data-online-count]').count(),0);
+      assert.equal((await panel.locator('[data-available-count]').innerText()).trim(),'2');
       assert.doesNotMatch(await page.innerText('#live-list'),courierNames);
     };
     const refreshRoster=async mode=>{
       courierMode=mode;
       const before=courierReads;
       await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-      const state=typeof mode==='number'?'count':mode==='expired'?'error':mode==='expiring'?'ready':mode;
+      const state=typeof mode==='number'||mode==='fallback'?'count':
+        ['expired','legacy'].includes(mode)?'error':mode==='expiring'?'ready':mode;
       await page.waitForSelector('#live-couriers[data-state="'+state+'"]');
       assert.ok(courierReads>before,'The courier panel should refresh when the tab becomes visible');
       if(state==='ready')return checkRoster();
       assert.doesNotMatch(await panel.textContent(),courierNames);
       if(state==='count'){
-        assert.equal((await panel.locator('[data-available-count]').innerText()).trim(),String(mode));
+        assert.equal((await panel.locator('[data-available-count]').innerText()).trim(),mode==='fallback'?'2':String(mode));
         assert.equal(await panel.locator('[data-online-count]').count(),0);
-        assert.match(await panel.innerText(),/disponibil/i);
+        assert.match(await panel.innerText(),mode==='fallback'?/Lista nominală este temporar indisponibilă/:/disponibil/i);
         await fits(page);
       }else if(mode!=='empty'){
-        for(const count of await panel.locator('[data-online-count],[data-available-count]').allTextContents())
+        for(const count of await panel.locator('[data-available-count]').allTextContents())
           assert.notEqual(count.trim(),'0','Unavailable counts must not look like a known zero');
         assert.doesNotMatch(await panel.innerText(),/\b0\s+(?:curieri|online|disponibil)/i);
       }
@@ -343,6 +350,8 @@ try{
     assert.ok(await report.isEnabled());
     await refreshRoster('empty');
     await refreshRoster('expired');
+    await refreshRoster('legacy');
+    await refreshRoster('fallback');
     await refreshRoster(2);
     await screenshot(page,'count-'+width,panel);
     if(role==='admin'&&process.argv.includes('--poll')){

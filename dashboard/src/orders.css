@@ -95,7 +95,6 @@ button.work-grid:hover,button.work-grid[aria-expanded=true]{background:#f6faf8}
 .fleet-status li span{font-size:12px;font-weight:550}
 .fleet-ready{background:#e5f7ee;color:#006144}
 .fleet-paused{background:#eff3f2;color:#435750}
-.fleet-unknown{background:#fff3e1;color:#8a490e}
 @media(max-width:780px){
   #live-couriers{grid-template-columns:auto minmax(0,1fr);padding-block:14px;column-gap:10px}
   #live-couriers>.gg-mark{--gg-box:33px;--gg-size:20px;align-self:start;border-radius:10px}

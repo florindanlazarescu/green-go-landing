@@ -2,29 +2,78 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DeliveryFeed,deliveriesEnabled,deliveryInterval} from '../cloud/deliveries.mjs';
 
-const env={GREENGO_DELIVERIES_TOKEN:'synthetic.operations.token'};
+const env={GREENGO_ADMIN_EMAIL:'ops@example.invalid',GREENGO_ADMIN_PASSWORD:'synthetic-password'};
+const loginUrl='https://app.green-go.ro/api/users/login';
 const active={orderId:42,status:'READY_TO_PICK',merchantId:3,merchantName:'Bistro & Grădină',
   courierName:'Ștefan Marin Ionescu',creationTime:'2026-12-22T23:50:00+02:00',
   pickUpTime:'2026-12-23T00:15:00+02:00',chargedTotalCents:8500};
 const batch={cursor:null,deliveries:[active]};
-const mockBatch=(t,value)=>t.mock.method(globalThis,'fetch',async()=>Response.json(value));
+const b64=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
+const granted=()=>{
+  const expires=Math.floor(Date.now()/1000)+3600;
+  const token=b64({alg:'HS256'})+'.'+b64({sub:'1',exp:expires})+'.synthetic';
+  return {token,res:Response.json({action:'authenticated',token,userToken:{token,expires}})};
+};
+// Simulated backend: the admin login succeeds unless overridden; every other
+// request is a delivery search answered by respond().
+function mockBackend(t,respond,login=granted){
+  const backend={logins:0,searches:[]};
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    if(url===loginUrl){
+      backend.logins++;
+      const {token,res}=login();
+      backend.token=token;
+      return res;
+    }
+    backend.searches.push([url,init]);
+    return respond(url,init);
+  });
+  return backend;
+}
+const mockBatch=(t,value)=>mockBackend(t,async()=>Response.json(value));
 
-test('Dedicated credentials are required, no fallback to another token or public requests',async t=>{
-  const requests=mockBatch(t,batch);
-  for(const token of [null,undefined,'',' ','abc\r\nOther: header',true]){
-    const config={GREENGO_COURIERS_TOKEN:'another-secret',GREENGO_DELIVERIES_TOKEN:token};
+test('Admin credentials are required, no fallback to legacy tokens or public requests',async t=>{
+  const backend=mockBatch(t,batch);
+  const configs=[{},{GREENGO_DELIVERIES_TOKEN:'legacy.static.token',GREENGO_COURIERS_TOKEN:'another-secret'},
+    {GREENGO_ADMIN_EMAIL:env.GREENGO_ADMIN_EMAIL},{GREENGO_ADMIN_PASSWORD:env.GREENGO_ADMIN_PASSWORD},
+    ...[null,undefined,'',' ',true].map(value=>({...env,GREENGO_ADMIN_PASSWORD:value}))];
+  for(const config of configs){
     assert.equal(deliveriesEnabled(config),false);
     assert.deepEqual(await new DeliveryFeed(config).read(),{configured:false});
   }
-  assert.equal(requests.mock.callCount(),0);
+  assert.equal(backend.logins+backend.searches.length,0);
   assert.equal(deliveriesEnabled(env),true);
   assert.equal(deliveryInterval(env),120);
   assert.equal(deliveryInterval({GREENGO_DELIVERIES_INTERVAL:15}),120);
   assert.equal(deliveryInterval({GREENGO_DELIVERIES_INTERVAL:'15'}),15);
 });
 
+test('A failed admin login makes the feed unavailable, never empty, without a search',async t=>{
+  const failures=[
+    ()=>({res:Response.json({message:'Invalid credentials'},{status:401})}),
+    ()=>({res:Response.json({action:'otp'})}),
+    ()=>({res:new Response('<html>',{headers:{'Content-Type':'text/html'}})}),
+    ()=>{throw Error('offline')}
+  ];
+  for(const login of failures){
+    const backend=mockBackend(t,async()=>Response.json({deliveries:[]}),login);
+    assert.equal(await new DeliveryFeed(env).read(),null);
+    assert.equal(backend.logins,1);
+    assert.equal(backend.searches.length,0);
+    t.mock.restoreAll();
+  }
+});
+
+test('An injected session is used as is and a null result is unavailable',async()=>{
+  const calls=[];
+  const feed=new DeliveryFeed(env,{authorizedFetch:async(...args)=>{calls.push(args);return null}});
+  assert.equal(await feed.read(),null);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][1].headers.Authorization,undefined);
+});
+
 test('Android active-only POST, no date restriction, no private fields, zero stays distinct from missing',async t=>{
-  const requests=mockBatch(t,{deliveries:[
+  const backend=mockBatch(t,{deliveries:[
     {...active,customerName:'Private User',clientEmail:'hidden@example.invalid',address:'Never include',
       phone:'123456789',pickupAddress:'Private pickup',deliveredBy:123,notes:'confidential'},
     {orderId:43,status:'IN_PROGRESS',merchantId:7,pickupAddress:'Private pickup',chargedTotalCents:0},
@@ -34,14 +83,15 @@ test('Android active-only POST, no date restriction, no private fields, zero sta
   ]});
   const feed=new DeliveryFeed({...env,GREENGO_DELIVERIES_PATH:'https://example.invalid/'});
   const result=await feed.read();
-  assert.equal(requests.mock.callCount(),1);
-  const [url,options]=requests.mock.calls[0].arguments;
+  assert.equal(backend.logins,1);
+  assert.equal(backend.searches.length,1);
+  const [url,options]=backend.searches[0];
   assert.equal(url,'https://app.green-go.ro/api/deliveries/search');
   assert.equal(options.method,'POST');
   assert.equal(options.redirect,'manual');
   assert.equal(options.cache,'no-store');
   assert.ok(options.signal instanceof AbortSignal);
-  assert.equal(options.headers.Authorization,'Bearer '+env.GREENGO_DELIVERIES_TOKEN);
+  assert.equal(options.headers.Authorization,'Bearer '+backend.token);
   assert.equal(options.headers['Content-Type'],'application/json');
   assert.deepEqual(JSON.parse(options.body),{
     queryFilter:{AllDeliveries:{}},merchants:[],statuses:['IN_PROGRESS','ACCEPTED','READY_TO_PICK','PICKED_UP']
@@ -55,7 +105,7 @@ test('Android active-only POST, no date restriction, no private fields, zero sta
     {orderId:45,status:'PICKED_UP',restaurant:'Restaurant neidentificat',courier:null,created:null,deadline:null,
       pickedUp:'2026-12-22T22:20:00.123Z',amount:null}
   ]);
-  assert.doesNotMatch(JSON.stringify({feed,result}),/Ionescu|Private|hidden|Never|123456789|confidential|synthetic/);
+  assert.doesNotMatch(JSON.stringify({feed,result}),/Ionescu|Private|hidden|Never|123456789|confidential|synthetic|ops@example/);
 });
 
 test('Pickup can be a public restaurant label only by explicit opt-in; discard contact data',async t=>{
@@ -92,14 +142,16 @@ test('Reject incomplete, paginated, invalid and duplicate records as a whole; do
       {creationTime:'2026-10-25T03:30:00'}].map(x=>({deliveries:[active,{...active,orderId:43,...x}]}))
   ];
   let index=0;
-  t.mock.method(globalThis,'fetch',async()=>Response.json(index<cases.length?cases[index++]:{deliveries:[]}));
+  const backend=mockBackend(t,async()=>Response.json(index<cases.length?cases[index++]:{deliveries:[]}));
   const feed=new DeliveryFeed(env);
   for(const _ of cases)assert.equal(await feed.read(),null);
   assert.deepEqual((await feed.read()).deliveries,[]);
   assert.equal(index,cases.length);
+  assert.equal(backend.logins,1,'One admin session serves every search');
 });
 
 test('Auth failures, redirects, network and JSON errors never turn into an empty list',async t=>{
+  // A fresh feed per case: a 401 on a fresh session backs off for 60 s by design.
   const cases=[
     ...[401,403,429,500,206].map(status=>Response.json(batch,{status})),
     Response.redirect('https://example.invalid/'),new Response(JSON.stringify(batch)),
@@ -107,34 +159,34 @@ test('Auth failures, redirects, network and JSON errors never turn into an empty
     Response.json(batch,{headers:{'Content-Range':'items 0-0/2'}}),null
   ];
   const count=cases.length;
-  const requests=t.mock.method(globalThis,'fetch',async()=>{
+  const backend=mockBackend(t,async()=>{
     const result=cases.shift();
     if(result===null)throw Error('offline: secret');
     return result;
   });
-  const feed=new DeliveryFeed(env);
-  for(let i=0;i<count;i++)assert.equal(await feed.read(),null);
-  assert.equal(requests.mock.callCount(),count);
+  for(let i=0;i<count;i++)assert.equal(await new DeliveryFeed(env).read(),null);
+  assert.equal(backend.searches.length,count);
+  assert.equal(backend.logins,count);
 });
 
 test('Concurrent reads share a single request; only successful snapshots survive to the next interval',async t=>{
   let now=Date.now(),failed=false;
   t.mock.method(Date,'now',()=>now);
-  const requests=t.mock.method(globalThis,'fetch',async()=>Response.json(batch,{status:failed?503:200}));
+  const backend=mockBackend(t,async()=>Response.json(batch,{status:failed?503:200}));
   for(const interval of [120,15]){
     const config=interval===15?{...env,GREENGO_DELIVERIES_INTERVAL:'15'}:env;
-    const initial=requests.mock.callCount(),feed=new DeliveryFeed(config);
+    const initial=backend.searches.length,feed=new DeliveryFeed(config);
     const [a,b]=await Promise.all([feed.read(),feed.read()]);
     assert.deepEqual(a,b);
     assert.equal(a.asOf,new Date(now).toISOString());
     now+=interval===120?114000:13000;
     assert.deepEqual(await feed.read(),a);
-    assert.equal(requests.mock.callCount(),initial+1);
+    assert.equal(backend.searches.length,initial+1);
     now+=6000;
     failed=true;
     assert.equal(await feed.read(),null);
     failed=false;
     assert.notEqual((await feed.read()).asOf,a.asOf);
-    assert.equal(requests.mock.callCount(),initial+3);
+    assert.equal(backend.searches.length,initial+3);
   }
 });
