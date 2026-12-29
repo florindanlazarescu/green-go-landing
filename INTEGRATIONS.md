@@ -12,7 +12,7 @@ Technical layer for the two Cloudflare Workers in this repo. The landing Worker 
 | Stripe webhooks (card edge `green-go-landing.POST /stripe`, served by `greengo-dashboard`) | Inbound | Trigger a live re-sync on charge, refund and dispute events | Webhook (HMAC-SHA256) | Med |
 | Resend (`api.resend.com/emails`) | Outbound | Optional welcome email to a new waitlist subscriber | REST/SaaS | Low (best effort) |
 | `cloudflare-d1` — Cloudflare D1 `DB` (`greengo-launch-waitlist`) | Outbound | Stores the waitlist, `qr_links` and `qr_scans` tables, created at runtime | Binding | Med |
-| Cloudflare Access (JWT + JWKS `https://<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs`) | Inbound gate + Outbound JWKS fetch | Authenticates dashboard owner and partners | REST + JWT RS256 | Med (fail-closed) |
+| Cloudflare Access (JWT + JWKS `https://<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs`) | Inbound gate + Outbound JWKS fetch | Authenticates dashboard admins (`PARTNER_EMAILS`) | REST + JWT RS256 | Med (fail-closed) |
 | `cloudflare-durable-objects` — Durable Object `GreenGoStore` (`REPORTS`, singleton `greengo-live`) | Internal binding | Dashboard state, snapshots, history, forecast, webhook dedup, alarms | Binding (SQLite DO) | Low |
 | `codex-stripe-connector` — Codex app-server MCP + Stripe connector (local PC mode only) | Outbound | Manual Stripe sync from the Windows PC (`dashboard/sync.mjs`, `codex-stripe.mjs`) | JSON-RPC over stdio | High ⚠️ (depends on a desktop app) |
 | App stores (Apple `id6813883861`, Google Play `green.go.staging` ⚠️) | Outbound links | App download links on the marketing pages | Static URL | Low (Play link uses the staging package id) |
@@ -20,7 +20,8 @@ Technical layer for the two Cloudflare Workers in this repo. The landing Worker 
 | WhatsApp community invite (`chat.whatsapp.com/<invite>`, hardcoded in `src/worker.js:58` and `lansare/lansare.js:5`) | Outbound link | Community join link, used in every welcome email and on the launch page | Static URL (informal) | Med (a rotated or revoked invite breaks emails already sent) |
 | Social profiles (`facebook.com`, `instagram.com`, `tiktok.com` `/greengoromania`; `index.html:43,364-366`) | Outbound links | Brand presence; schema.org `sameAs` | Static URL | Low |
 | Orphan page `3_d_carousel_gallery_html.html` → `cdn.jsdelivr.net` (Pico CSS), `images.unsplash.com` | Outbound (browser) | None. Dead demo page, but still served publicly because it is not in `.assetsignore` | CDN assets | Low |
-| GitHub Actions → Cloudflare (`.github/workflows/deploy.yml`) | Outbound (CI/CD) | Push to `main` runs `npx wrangler deploy` and push to `staging` runs `--env staging`. Landing Worker only; the dashboard is deployed manually. No test gate. | Wrangler CLI + `CLOUDFLARE_API_TOKEN` secret | Med (unpinned `npx wrangler`) |
+| GitHub Actions → Cloudflare (`.github/workflows/deploy.yml`) | Outbound (CI/CD) | Push to `main` runs `npx wrangler deploy` and push to `staging` runs `--env staging`. Landing Worker only. No test gate. | Wrangler CLI + `CLOUDFLARE_API_TOKEN` secret | Med (unpinned `npx wrangler`) |
+| GitHub Actions → Cloudflare (`.github/workflows/deploy-dashboard.yml`) | Outbound (CI/CD) | Push to `main` touching `dashboard/**` (or manual run) deploys `greengo-dashboard` after the non-browser tests. The config is generated from `wrangler.example.toml` without `[vars]` or `[[routes]]`, so variables, secrets and custom domains stay as configured in Cloudflare (`keep_vars = true`). | Wrangler from `package-lock.json` + `CLOUDFLARE_API_TOKEN` secret | Low–Med (only code, bindings, crons and migrations are replaced) |
 
 ## Exposed APIs
 
@@ -39,7 +40,7 @@ Technical layer for the two Cloudflare Workers in this repo. The landing Worker 
 | `GET /`, `/index.html` | Redirects to `/lansare/` until `LAUNCH_AT` | 302 that keeps the query string. `?preview` bypasses it. |
 | `*` (static assets) | Marketing site (landing, launch page, merchants, legal pages, admin pages) | In HTML and JS, `https://app.green-go.ro` is rewritten to `APP_BASE_URL`, with `cache-control: no-store`. Requires `run_worker_first=true`. `[assets] directory="."` publishes the whole repo root except `.assetsignore`, which does **not** exclude `_mapping/`, `.github/`, the root context `*.md` files or the carousel page. They become public on the next deploy. |
 
-**Dashboard Worker `greengo-dashboard`.** Router: `dashboard/cloud/worker.mjs:66-147`. Every route except `/stripe` requires a Cloudflare Access JWT with the admin or partner role.
+**Dashboard Worker `greengo-dashboard`.** Router: `dashboard/cloud/worker.mjs:66-147`. Every route except `/stripe` requires a Cloudflare Access JWT whose email is listed in `PARTNER_EMAILS` (admin role).
 
 - **Header and same-origin checks.** The `X-Green-Go: 1` header plus `Origin`/`Sec-Fetch-Site` same-origin checks apply **only** to `GET /api/orders`, `/api/customers`, `/api/deliveries` and `/api/couriers`, and to the admin-only `POST /api/refresh` and `/api/forecast`. On the two POSTs, `Origin` is mandatory.
 - **Exceptions.** `GET /api/status` needs Access only. `GET /api/snapshot` needs Access plus the admin role. It has no CSRF header check, so the download relies on Access cookies alone (`dashboard/cloud/worker.mjs:87-140`).
@@ -49,7 +50,7 @@ Technical layer for the two Cloudflare Workers in this repo. The landing Worker 
 |--------------------------|--------------------------|----------------------------------|
 | `POST {EVENTS_ORIGIN}/stripe` (dashboard Worker `greengo-dashboard`; card edge `green-go-landing.POST /stripe`) | Receives Stripe payment-change events to trigger a live re-sync | Verified by `Stripe-Signature`. Responses: 204; 400 for a bad signature; 503 when not in live mode. Only the SHA-256 digest of the event id is stored. |
 | `GET /` | Private owner/partner business dashboard (Romanian) | Server-rendered HTML with a CSP nonce |
-| `GET /api/status` | Shows sync health to the user | `{mode,running,failure,end,syncedAt,…}`. Admins also get `history` and `reconciliation`. Partners see failures masked as `FAILED`. |
+| `GET /api/status` | Shows sync health to the user | `{mode,running,failure,end,syncedAt,…}`. Admins also get `history` and `reconciliation`. Every listed user is an admin, so the `FAILED` masking for partners is no longer reached. |
 | `GET /api/orders` | Live Stripe payments view ("Plăți Stripe") | Rows from `OrdersCollector`; 503 when not in live mode |
 | `GET /api/customers?from&to` | Customer recurrence report | Exactly two ISO dates, with from ≤ to. Response: `{syncedAt,refreshed,restaurantVersion,report,pending}` |
 | `GET /api/deliveries` | "Comenzi LIVE → În lucru": active orders | `{configured:false}` when no token is set; otherwise rows plus `interval` |
@@ -105,7 +106,7 @@ Notes on edges that are not in this table:
 - **Resilience (retry / timeout / circuit breaker):**
   - Timeouts: 15 s for the landing notify, 10 s for merchants (with a retry button), 8 s for deliveries, 4.5 s for couriers.
   - Dashboard calls use `redirect:'manual'`.
-  - Caching: deliveries about 14 s or 115 s in memory; couriers 10 s, or 3 s after a failure.
+  - Polling and caching: the browser polls deliveries and couriers every 60 s. The Worker shares one in-memory read for 55 s (couriers: 30 s after a failure), so the backend sees at most about one call per endpoint per minute.
   - There is no retry or circuit breaker. Promotions have no timeout.
 - **Deprecated?** No. However, the dashboard hardcodes the production host, so there is no staging path for it ⚠️.
 
@@ -134,8 +135,8 @@ Notes on edges that are not in this table:
 
 - **Endpoint / queue / topic:** The `Cf-Access-Jwt-Assertion` header, verified against the JWKS at `https://<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs`.
 - **Auth:**
-  - RS256 JWT. The Worker checks `iss`, `aud` (`ACCESS_AUD`), `type=app`, `exp`, `nbf` and `iat`, and requires `url.origin === DASHBOARD_ORIGIN`.
-  - Roles: `OWNER_EMAIL` → admin; `PARTNER_EMAILS` → partner.
+  - RS256 JWT. The Worker checks `iss`, `aud` (`ACCESS_AUD`), `type=app`, `exp`, `nbf` and `iat`. The request host is not checked; Access in front of the Worker and the `aud` check do that job.
+  - Role: every address in `PARTNER_EMAILS` → admin; anything else is denied.
 - **Contract documented?** Yes (Cloudflare docs). The setup is in `dashboard/cloud/README.md`.
 - **What breaks if it changes:** Every dashboard request is denied, because the design fails closed.
 - **Resilience (retry / timeout / circuit breaker):** JWKS fetch has a 5 s timeout. Keys are cached for 5 minutes, and an unknown `kid` triggers a refetch after 15 s. Any failure denies the request.
@@ -179,7 +180,7 @@ Notes on edges that are not in this table:
 | greengo-backend `GET /api/email` | A GET mailer that takes PII in the query string. Shared by the landing Worker (signup notify) and the browser contact form (`no-cors`, so success is always assumed ⚠️). | Unknown (code only) | Team notifications stop. The Worker returns 502 for each signup, while the browser shows false success. |
 | greengo-backend promotions and merchant list | Field names and enums (`scope`, `dayOfWeek` 0=Mon, `isTempClosed`, `isComingSoon`, `openingHours`) | Unknown (code only: `main.js`, `merchants.js`) | The promotions and merchant sections on the landing page render incorrectly or show errors. |
 | greengo-backend `POST /api/deliveries/search` | An unpaginated full list, unique `orderId`, status→column mapping, ISO or legacy Bucharest wall-clock times, cents RON, no customer PII | `dashboard/cloud/comenzi-live.md` (RO) | Comenzi LIVE returns 503 (it fails closed). |
-| greengo-backend courier roster (`/api/admin/couriers`) | `{asOf, couriers:[{id, name, available}]}`, complete and with `asOf` less than 45 s old; Admin role | `dashboard/cloud/curieri-backend.md` and the backend `INTEGRATIONS.md` | Falls back to the public available-courier count with `rosterUnavailable`. |
+| greengo-backend courier roster (`/api/admin/couriers`) | `{asOf, couriers:[{id, name, available}]}`, complete and with `asOf` less than 90 s old; Admin role | `dashboard/cloud/curieri-backend.md` and the backend `INTEGRATIONS.md` | Falls back to the public available-courier count with `rosterUnavailable`. |
 | `APP_BASE_URL` string rewriting | Static HTML and JS contain the literal `https://app.green-go.ro`, which the Worker rewrites | `src/worker.js:515-535` comments | Staging pages call the production backend if a URL is written in any other form. |
 | Cloud `/api/snapshot` → local `dashboard/mirror.mjs` | The JSON snapshot shape is shared between the hosted and PC dashboards | Code only (`dashboard/mirror.mjs`, `cloud/pc.js`) | The PC mirror import fails or shows stale data. |
 | WhatsApp community invite link | One hardcoded invite URL in the welcome email (`src/worker.js:58`) and on the launch page (`lansare/lansare.js:5`) | Code only | If the invite is rotated or revoked, emails already sent and all pages carry a dead link. Emails cannot be fixed after sending. |

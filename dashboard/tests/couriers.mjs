@@ -62,7 +62,10 @@ test('Without admin credentials only the public number is read, including zero, 
   assert.deepEqual(a,b);
   assert.equal((await client.read()).available,0);
   assert.equal(backend.counts.length,1);
-  now+=15000;
+  now+=54999;
+  assert.equal((await client.read()).available,0);
+  assert.equal(backend.counts.length,1);
+  now++;
   assert.deepEqual(await client.read(),{asOf:new Date(now).toISOString(),available:1});
   assert.equal(backend.counts.length,2);
   assert.equal(backend.logins+backend.rosters.length,0,'Legacy or partial credentials never reach the Admin roster');
@@ -108,7 +111,7 @@ test('The Admin roster lists every courier in backend order with display names a
 test('Stale, partial and untrusted rosters fall back to the public number with rosterUnavailable',async t=>{
   const now=Date.now();
   t.mock.method(Date,'now',()=>now);
-  const cases=[{cursor:2},{complete:false},{couriers:{}},{asOf:new Date(Date.now()-45000).toISOString()},
+  const cases=[{cursor:2},{complete:false},{couriers:{}},{asOf:new Date(Date.now()-90000).toISOString()},
     {asOf:new Date(Date.now()+5000).toISOString()},{asOf:null},{asOf:Date.now()},{asOf:'yesterday'},
     {couriers:[person,person]},{couriers:[{...person,id:0}]},{couriers:[{...person,id:'1'}]},{couriers:[null]},
     {couriers:[{...person,available:'true'}]},{couriers:[{...person,available:null}]},{couriers:[{id:1,name:'Ana'}]},
@@ -156,9 +159,13 @@ test('One admin session serves repeated roster reads; a 403 does not trigger ano
   t.mock.method(Date,'now',()=>now);
   const backend=mockBackend(t,{roster:()=>status===200?Response.json(feed()):new Response('',{status})});
   const client=new CourierFeed(env);
-  assert.equal((await client.read()).couriers.length,1);
+  const first=await client.read();
+  assert.equal(first.couriers.length,1);
+  now+=54999;
+  assert.deepEqual(await client.read(),first);
+  assert.equal(backend.rosters.length,1);
   for(const next of [403,200,403]){
-    now+=10000;
+    now+=55000;
     status=next;
     const result=await client.read();
     assert.equal(next===200?result.couriers.length:result.rosterUnavailable,next===200?1:true);
@@ -179,8 +186,8 @@ test('An injected session is used for the roster without its own Authorization h
   assert.equal(backend.logins+backend.counts.length,0);
 });
 
-test('A 44-second-old roster expires on the 45-second boundary, even during the shared cache window',async t=>{
-  let now=Date.now(),asOf=new Date(now-44000).toISOString();
+test('An 89-second-old roster expires on the 90-second boundary, even during the shared cache window',async t=>{
+  let now=Date.now(),asOf=new Date(now-89000).toISOString();
   t.mock.method(Date,'now',()=>now);
   const backend=mockBackend(t,{roster:()=>Response.json({asOf,couriers:[person]}),checkout:()=>Response.json(0)});
   const client=new CourierFeed(env);
@@ -195,7 +202,10 @@ test('A 44-second-old roster expires on the 45-second boundary, even during the 
   assert.deepEqual(b,a);
   assert.equal(backend.rosters.length,2);
   assert.equal(backend.counts.length,1);
-  now+=10000;
+  now+=54999;
+  assert.deepEqual(await client.read(),a);
+  assert.equal(backend.rosters.length+backend.counts.length,3);
+  now++;
   asOf=new Date(now).toISOString();
   assert.deepEqual(await client.read(),{...first,asOf});
   assert.equal(backend.logins,1);
@@ -203,7 +213,7 @@ test('A 44-second-old roster expires on the 45-second boundary, even during the 
 
 test('Expired names stay cleared when both sources fail, then a later count can restore availability',async t=>{
   let now=Date.now(),reachable=false;
-  const body={asOf:new Date(now-44999).toISOString(),couriers:[person]};
+  const body={asOf:new Date(now-89999).toISOString(),couriers:[person]};
   t.mock.method(Date,'now',()=>now);
   mockBackend(t,{roster:()=>Response.json(body),checkout:()=>{
     if(!reachable)throw Error('offline');
@@ -214,7 +224,10 @@ test('Expired names stay cleared when both sources fail, then a later count can 
   now+=2;
   assert.equal(await client.read(),null);
   reachable=true;
-  now+=3000;
+  // A failure is cached for 30 s so an outage cannot multiply backend calls.
+  now+=29999;
+  assert.equal(await client.read(),null);
+  now++;
   assert.deepEqual(await client.read(),{asOf:new Date(now).toISOString(),available:2,rosterUnavailable:true});
 });
 

@@ -45,8 +45,8 @@ repo. This repo holds two independent Cloudflare Workers with no framework and n
 1. **Landing Worker `production-worker`** (repo root). It serves green-go.ro: the marketing page, live merchant
    list, today's promotions, the partner contact form, cookie consent, the pre-launch teaser `/lansare/` with
    waitlist signup (Cloudflare D1), QR short-links with scan counting, and two key-protected admin pages.
-2. **Dashboard Worker `greengo-dashboard`** (`dashboard/`), private behind Cloudflare Access. The owner (`admin`)
-   and partners (`partner`) view Stripe revenue, customers, restaurant earnings, forecasts and „Comenzi LIVE”.
+2. **Dashboard Worker `greengo-dashboard`** (`dashboard/`), private behind Cloudflare Access. Every address listed in
+   `PARTNER_EMAILS` is an `admin` and can view Stripe revenue, customers, restaurant earnings, forecasts and „Comenzi LIVE”.
    A single Durable Object holds its state; the same UI can also run offline on the owner's Windows PC.
 
 Landing down → public site, waitlist and QR redirects fail; dashboard down → only owner/partners lose reporting.
@@ -123,8 +123,11 @@ flowchart TB
     tools -->|readFileSync / stdin| json
 ```
 
-- The Workers share no code, data, or credentials. Only the landing deploys via CI (`.github/workflows/deploy.yml`:
-  `main` → prod, `staging` → staging); the dashboard is deployed by hand after `node cloud/prepare.mjs`.
+- The Workers share no code, data, or credentials. The landing deploys via `.github/workflows/deploy.yml`
+  (`main` → prod, `staging` → staging). The dashboard deploys via `.github/workflows/deploy-dashboard.yml` on pushes to
+  `main` that touch `dashboard/**`: it runs `node cloud/prepare.mjs` and the non-browser tests, then deploys a config generated from the
+  example without `[vars]`/`[[routes]]` (`dashboard/cloud/ci-config.mjs`). Variables, secrets and custom domains stay
+  managed in Cloudflare (`keep_vars = true`).
 
 ## Layered View
 
@@ -150,7 +153,7 @@ flowchart TB
 | `lansare/` | Pre-launch teaser and waitlist form (UTM capture, analytics events gated by consent) | `POST /api/waitlist` | |
 | `administrare/inscrieri/`, `qr-admin/` | Key-protected admin UIs for the waitlist and the QR links | landing admin APIs | |
 | `dashboard/cloud/worker.mjs` | Dashboard router, security headers, cron entry, DO `GreenGoStore` | access, jobs, live, forecast, render, feeds, webhook | |
-| `dashboard/cloud/access.mjs` | Cloudflare Access JWT verification and admin/partner role mapping | Access JWKS | |
+| `dashboard/cloud/access.mjs` | Cloudflare Access JWT verification and `PARTNER_EMAILS` → admin mapping | Access JWKS | |
 | `dashboard/cloud/jobs.mjs`, `live.mjs` | Stripe sync runners: SQL-only `Jobs` (fallback), `LiveJobs` (direct, audit and menu tasks, webhook-driven) | direct, stripe, report, reconcile, restaurants, customers, orders | |
 | `dashboard/cloud/direct.mjs`, `stripe.mjs`, `webhook.mjs` | Stripe REST charges, Data Queries runs, webhook signature checking | Stripe | |
 | `dashboard/cloud/deliveries.mjs`, `couriers.mjs`, `backend-auth.mjs` | Comenzi LIVE feeds from greengo-backend; `backend-auth` logs in as the Admin service account and caches the JWT per Durable Object | greengo-backend (hard-coded prod URL) | |
@@ -171,7 +174,7 @@ flowchart TB
 | Framework | None — plain HTML/CSS/vanilla JS; vendored Swiper, AOS, fonts | — |
 | Database | Cloudflare D1 (landing); SQLite-backed Durable Object (dashboard) | DO migration `v1` |
 | Messaging / Queue | Stripe webhooks plus Durable Object alarms and Cron (no queue) | Stripe API `2026-12-16.endive` / `2026-10-28.preview` |
-| Build / CI-CD | `wrangler` ^4.45.0, `miniflare` 4.20260616.0, `node --test`, Playwright (dashboard UI tests); GitHub Actions deploys only the landing Worker | — |
+| Build / CI-CD | `wrangler` ^4.45.0, `miniflare` 4.20260616.0, `node --test`, Playwright (dashboard UI tests); GitHub Actions deploys both Workers (the dashboard after its non-browser tests) | — |
 
 ## Entry Points
 
@@ -235,7 +238,7 @@ sequenceDiagram
     W->>B: POST /api/users/login (admin service account, once per session)
     W->>B: POST /api/deliveries/search, GET /api/admin/couriers (admin JWT; 8 s / 4.5 s)
     W->>B: GET /api/users/available-couriers (no auth, only if the roster fails)
-    W-->>U: rows (cached ~14–115 s) or 503 / roster or public courier count
+    W-->>U: rows (polled every 60 s, cached 55 s) or 503 / roster or public courier count
 ```
 
 **Main failure mode:** if the backend is unavailable or a list is paginated, the feed returns 503 (never an
@@ -246,7 +249,7 @@ empty list). The backend URL is hard-coded to production, so there is no staging
 | Concern | How it's applied (where it lives) | Scope |
 |---------|-----------------------------------|-------|
 | Authentication | Landing: shared `EXPORT_KEY`, compared via constant-time SHA-256 (`src/worker.js`). Dashboard: Cloudflare Access plus in-Worker RS256 JWT check (`cloud/access.mjs`), applied before any asset is served. Webhook: Stripe HMAC (`cloud/webhook.mjs`). | Mixed (per unit, centralized within each) |
-| Authorization | Dashboard roles: `OWNER_EMAIL` → admin, `PARTNER_EMAILS` → partner, everyone else denied. Admin-only routes are checked in `cloud/worker.mjs`. The landing has a single admin key. | Centralized per unit |
+| Authorization | Dashboard: every address in `PARTNER_EMAILS` → admin, everyone else denied (the `partner` view remains in the UI but is no longer assigned). Admin-only routes are checked in `cloud/worker.mjs`. The landing has a single admin key. | Centralized per unit |
 | Logging | Bare `console.error`/`warn` only; many `catch {}` blocks return errors without logging. Dashboard sync outcomes go to the DO history (last 20 runs). | Absent / ad hoc |
 | Error handling | Landing returns a JSON envelope `{ok:false,error}`. The dashboard fails closed: any exception → 503 and auth failure → deny. Per-call `AbortController` timeouts; retries only in the sync runners. | Per-module |
 | Configuration | `wrangler.toml` vars and bindings (prod/staging) for the landing. The dashboard uses a gitignored `cloud/wrangler.toml` built from the example, with `keep_vars`. The secrets present decide the feature level (SQL → direct → live). | Per-unit |

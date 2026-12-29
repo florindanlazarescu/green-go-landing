@@ -7,16 +7,14 @@ preview_urls = false
 keep_vars = true
 
 [vars]
-DASHBOARD_ORIGIN = "https://dashboard.example.invalid"
 EVENTS_ORIGIN = "https://stripe-events.example.invalid"
 ACCESS_TEAM_DOMAIN = ""
 ACCESS_AUD = ""
-# Worker secrets: OWNER_EMAIL, PARTNER_EMAILS, STRIPE_READ_KEY,
+# Worker secrets: PARTNER_EMAILS (dashboard administrators), STRIPE_READ_KEY,
 # STRIPE_DIRECT_KEY, STRIPE_WEBHOOK_SECRET. Read cloud/README.md before deployment.
 # Optional for Comenzi LIVE: GREENGO_ADMIN_EMAIL and GREENGO_ADMIN_PASSWORD (Admin
 # service account used to log in to the backend for deliveries and the courier
 # roster) are secrets too. Non-secret options are documented in comenzi-live.md.
-# GREENGO_DELIVERIES_INTERVAL = "120"
 # GREENGO_PICKUP_IS_NAME = "false"
 
 [assets]

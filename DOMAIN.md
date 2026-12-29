@@ -13,8 +13,8 @@ bounded contexts, deployed independently:
   list, open/closed state and today's promotions; a partner contact form; cookie consent; the pre-launch teaser
   `/lansare/` with a launch **waitlist** (înscrieri); QR short-links with scan counting; and key-protected admin
   pages for the waitlist and QR links.
-- **Business dashboard** (Worker `greengo-dashboard`, private behind Cloudflare Access): the owner (`admin`) and
-  approved partners (`partner`) see Stripe revenue (gross/net/refunds/fees), customer recurrence, restaurant
+- **Business dashboard** (Worker `greengo-dashboard`, private behind Cloudflare Access): every address listed in
+  `PARTNER_EMAILS` (`admin`) sees Stripe revenue (gross/net/refunds/fees), customer recurrence, restaurant
   earnings, activity by hour×weekday, forecasts/goals/holiday schedules, and „Comenzi LIVE” (today's payments,
   in-progress deliveries and courier availability read from the GreenGO backend). There is also an offline "PC copy"
   mode, rebuilt from a downloaded snapshot.
@@ -29,7 +29,7 @@ bounded contexts, deployed independently:
 | `EXPORT_KEY` | Shared bearer secret for the landing admin/export APIs | No user accounts on the landing side |
 | Merchant / restaurant / partener | Restaurant in the external app (`/api/merchant/name`) | ⚠️ INCONSISTENT: on the landing side it is the app merchant id; in the dashboard it is a hashed Stripe Connect account (`rid`) |
 | Promotion | Active discount (`discountPercent`, `scope` ALL/CATEGORY/ITEM, `schedules[{dayOfWeek}]`) | External DTO, `/api/promotions/active` |
-| `admin` / `partner` | Dashboard roles: `OWNER_EMAIL` exactly, or listed in `PARTNER_EMAILS` | `dashboard/cloud/access.mjs`; anyone else is denied |
+| `admin` | Dashboard role of every address listed in `PARTNER_EMAILS` (case-insensitive) | `dashboard/cloud/access.mjs`; anyone else is denied. `OWNER_EMAIL` and the `partner` role are no longer used |
 | `snapshot` | Aggregated revenue report: `end`, `partialDay`, `days[]`, `contacts[]`, `refreshed`, `syncedAt` | Durable Object key; validated by `dashboard/report.mjs` |
 | `days` / plăți | Per-Bucharest-day payment aggregates: `n`, `gross`, `refunds`, `fees`, `s1`–`s4` basket bands, `hours`, `amounts` | Built by `sql/plati.sql` or `cloud/direct.mjs` |
 | `contacts` / clienți | Anonymous customer-recurrence groups (counts only) | `sql/clienti.sql`; no identities |
@@ -38,7 +38,7 @@ bounded contexts, deployed independently:
 | `app` / `appBack` | GreenGO commission / commission refunded, per restaurant-day | `restaurantFacts`, `restaurantBook` |
 | bani | RON minor units. All money is an integer number of bani, RON only | `cloud/direct.mjs` |
 | Delivery / „comandă în lucru” | Active order from the backend: `orderId`, `status`, courier, `deadline` | `cloud/deliveries.mjs` |
-| Courier / curier | Declared availability: an Admin-only roster `{id,name,available}` (shown as shortened name + Disponibil/Indisponibil) or the public count as fallback | `cloud/couriers.mjs`; the roster is stale after 45 s |
+| Courier / curier | Declared availability: an Admin-only roster `{id,name,available}` (shown as shortened name + Disponibil/Indisponibil) or the public count as fallback | `cloud/couriers.mjs`; polled every 60 s, the roster is stale after 90 s |
 | `forecast` / previziuni | Owner settings: `goals`, `schedules` (holiday rules, „Program de sărbători”), `capacity` („Ritm orar”), frozen `history`/`monthly`/`annual` | `cloud/forecast.mjs`, engine `src/forecast.mjs` |
 | `Jobs` / `LiveJobs` | Sync runners. `Jobs` = SQL-only mode; `LiveJobs` = `direct` or `live` mode (`direct`/`audit`/`menu` tasks) | Selected in `cloud/worker.mjs`; see State Machines |
 | `unverified` | Count of a restaurant-day's charges that have no `metadata.order_id`. They are included in the sums but not in `orders` | `cloud/restaurants.mjs`; UI „plăți fără cod de comandă” |
@@ -66,7 +66,7 @@ bounded contexts, deployed independently:
 **Dashboard (`dashboard/cloud/*.mjs`, `dashboard/report.mjs`)**
 - Every request MUST carry a valid Cloudflare Access JWT (RS256; aud/iss/exp checked). The role comes only from
   the signed email (`access.mjs`). Data APIs also require `X-Green-Go: 1` and the same origin.
-- Only `admin` CAN refresh, save forecast settings or download `/api/snapshot`. Partners see no failure details.
+- Only `admin` CAN refresh, save forecast settings or download `/api/snapshot`; every listed address is `admin`.
 - A payment counts toward gross ONLY when the charge is `succeeded` AND `captured`, in RON, on its Bucharest
   calendar day. Refunds and disputes attach to the ORIGINAL charge day. Net = gross − refunds − Stripe fees. A fee
   counts only if the balance-transaction amount and currency match.
@@ -111,7 +111,7 @@ bounded contexts, deployed independently:
 - `Jobs` treats a run as still active for 15 min (`jobs.mjs`), although a run times out after 12 min. Between
   minute 12 and minute 15 a trigger only gets `running:true`.
 - `PARTNER_EMAILS` has to be kept in step with the Cloudflare Access policy by hand. Both must allow an email,
-  otherwise the partner is denied.
+  otherwise the user is denied.
 - `forecast.revised2027` is the 2027 annual projection, captured once from a December 2026 report via
   `greenfield.mjs`. It sits next to the immutable original annual model, which is the illustrative budget.
 

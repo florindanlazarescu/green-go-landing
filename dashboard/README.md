@@ -16,7 +16,7 @@ Instrucțiunile de configurare și testare sunt în [ghidul Workerului](cloud/RE
 
 ## Dashboard privat online
 
-Deschide adresa privată configurată pentru aplicație. Autentificarea se face prin Cloudflare Access. Aplicația verifică suplimentar identitatea semnată înainte de a trimite pagina, fișierele sau rezultatele API. Partenerii autorizați pot consulta graficele, filtra datele și exporta CSV. Doar proprietarul poate porni o actualizare manuală. Folosește butonul de deconectare la finalul sesiunii.
+Deschide adresa privată configurată pentru aplicație. Autentificarea se face prin Cloudflare Access. Aplicația verifică suplimentar identitatea semnată înainte de a trimite pagina, fișierele sau rezultatele API. Toate adresele autorizate au drepturi de administrator, inclusiv actualizarea manuală. Folosește butonul de deconectare la finalul sesiunii.
 
 Proprietarul alege **Cloudflare** pe ecranul de conectare. Ca partener, introdu adresa autorizată, apasă **Send login code** și introdu [codul primit pe e-mail](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/).
 

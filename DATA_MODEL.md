@@ -103,7 +103,7 @@ erDiagram
   - sessionStorage `gg-refresh-state` (dashboard `refresh.js`) holds the view state (period, filters, scroll)
     and is cleared once it has been restored after a reload.
 - **Caching**: landing HTML/JS is served with `cache-control: no-store`. The dashboard caches backend reads in
-  memory: deliveries ~14 s/115 s, couriers 10 s (3 s on failure), Access JWKS 5 min. A failed delivery read
+  memory: deliveries 55 s, couriers 55 s (30 s on failure), Access JWKS 5 min; the browser polls both every 60 s. A failed delivery read
   returns 503, never an empty list.
 - **PC copy**: `/api/snapshot` is exported as JSON (`data/Green-Go-PC.json`) and rebuilt into an offline
   `index.html` by `dashboard/build.mjs`/`mirror.mjs`. The shape must stay compatible with `report.mjs` `validate`.

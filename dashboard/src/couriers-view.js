@@ -5,7 +5,7 @@ function watchCouriers(panel,signal,denied){
     hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
   const status=panel.querySelector('.fleet-status');
   const stamp=panel.querySelector('.fleet-stamp');
-  const maxAge=45000;
+  const maxAge=90000,poll=60000;
   let pending,timer,expiry,lastAt,deadline;
 
   function show(state,markup,at){
@@ -27,7 +27,7 @@ function watchCouriers(panel,signal,denied){
     }
     panel.dataset.state=state;
     if(status.innerHTML!==markup)status.innerHTML=markup;
-    stamp.textContent=at?'Verificat la '+clock.format(at)+' · Actualizare la 15 s':'';
+    stamp.textContent=at?'Verificat la '+clock.format(at)+' · Actualizare la 1 min':'';
   }
   function loading(){
     show('loading','<h2>Curieri disponibili</h2><p>Se verifică disponibilitatea…</p>');
@@ -69,6 +69,7 @@ function watchCouriers(panel,signal,denied){
     if(signal.aborted||document.hidden)return;
     const request=pending=new AbortController();
     const started=performance.now();
+    let age=null;
     try{
       const res=await fetch('/api/couriers',{headers:{'X-Green-Go':'1',Accept:'application/json'},
         mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'manual',
@@ -77,13 +78,18 @@ function watchCouriers(panel,signal,denied){
       if(res.type==='opaqueredirect'||[401,403].includes(res.status))return denied();
       if(!res.ok)throw Error();
       const data=await res.json();
-      if(pending===request)paint(data);
+      if(pending===request){
+        paint(data);
+        // Poll when the shown snapshot turns one minute old, so every viewer
+        // lines up with the Worker's shared cache instead of adding backend reads.
+        age=Math.max(0,Date.now()-lastAt);
+      }
     }catch{
       if(pending===request)show('error','<h2>Curieri disponibili</h2><p>Nu am putut verifica disponibilitatea. Reîncercăm automat.</p>');
     }finally{
       if(pending===request){
         pending=null;
-        timer=setTimeout(check,Math.max(1000,15000-(performance.now()-started)));
+        timer=setTimeout(check,Math.max(5000,age===null?poll-(performance.now()-started):poll-age));
       }
     }
   }

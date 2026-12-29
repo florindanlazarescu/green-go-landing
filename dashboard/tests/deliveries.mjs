@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {DeliveryFeed,deliveriesEnabled,deliveryInterval} from '../cloud/deliveries.mjs';
+import {DeliveryFeed,deliveriesEnabled} from '../cloud/deliveries.mjs';
 
 const env={GREENGO_ADMIN_EMAIL:'ops@example.invalid',GREENGO_ADMIN_PASSWORD:'synthetic-password'};
 const loginUrl='https://app.green-go.ro/api/users/login';
@@ -43,9 +43,6 @@ test('Admin credentials are required, no fallback to legacy tokens or public req
   }
   assert.equal(backend.logins+backend.searches.length,0);
   assert.equal(deliveriesEnabled(env),true);
-  assert.equal(deliveryInterval(env),120);
-  assert.equal(deliveryInterval({GREENGO_DELIVERIES_INTERVAL:15}),120);
-  assert.equal(deliveryInterval({GREENGO_DELIVERIES_INTERVAL:'15'}),15);
 });
 
 test('A failed admin login makes the feed unavailable, never empty, without a search',async t=>{
@@ -169,20 +166,21 @@ test('Auth failures, redirects, network and JSON errors never turn into an empty
   assert.equal(backend.logins,count);
 });
 
-test('Concurrent reads share a single request; only successful snapshots survive to the next interval',async t=>{
+test('Concurrent reads share a single request; a snapshot is reused for 55 s and failures are not cached',async t=>{
   let now=Date.now(),failed=false;
   t.mock.method(Date,'now',()=>now);
   const backend=mockBackend(t,async()=>Response.json(batch,{status:failed?503:200}));
-  for(const interval of [120,15]){
-    const config=interval===15?{...env,GREENGO_DELIVERIES_INTERVAL:'15'}:env;
+  // A legacy interval setting no longer shortens the cache.
+  for(const config of [env,{...env,GREENGO_DELIVERIES_INTERVAL:'15'}]){
     const initial=backend.searches.length,feed=new DeliveryFeed(config);
     const [a,b]=await Promise.all([feed.read(),feed.read()]);
     assert.deepEqual(a,b);
     assert.equal(a.asOf,new Date(now).toISOString());
-    now+=interval===120?114000:13000;
+    assert.equal(a.interval,undefined);
+    now+=54999;
     assert.deepEqual(await feed.read(),a);
     assert.equal(backend.searches.length,initial+1);
-    now+=6000;
+    now+=1;
     failed=true;
     assert.equal(await feed.read(),null);
     failed=false;

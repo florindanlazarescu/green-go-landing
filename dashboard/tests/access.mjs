@@ -2,7 +2,7 @@ import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
 import {authorize} from '../cloud/access.mjs';
 
-const env = {OWNER_EMAIL:'owner@example.invalid',DASHBOARD_ORIGIN:'https://dashboard.example.invalid',ACCESS_TEAM_DOMAIN: 'sample-tenant.cloudflareaccess.com', ACCESS_AUD: 'a'.repeat(64)};
+const env = {PARTNER_EMAILS:'owner@example.invalid',ACCESS_TEAM_DOMAIN: 'sample-tenant.cloudflareaccess.com', ACCESS_AUD: 'a'.repeat(64)};
 const issuer = 'https://' + env.ACCESS_TEAM_DOMAIN;
 const dashboard = 'https://dashboard.example.invalid';
 const email = 'owner@example.invalid';
@@ -42,8 +42,8 @@ test('Cloudflare Access roles, offline', async t=>{
   });
   const token = await current.sign();
   const allowed = (jwt,config=env)=>authorize(request(jwt),config);
-  await t.test('reject wrong origins, missing settings, malformed or unsigned input without a key lookup',async ()=>{
-    for (const url of [dashboard+'.invalid',dashboard+':8443',dashboard.replace('https','http'),'https://preview.workers.dev']) {
+  await t.test('reject insecure URLs, missing settings, malformed or unsigned input without a key lookup',async ()=>{
+    for (const url of [dashboard.replace('https','http'),'http://preview.workers.dev']) {
       assert.equal(await authorize(request(token,url),env),false);
     }
     assert.equal(await authorize(request(token,dashboard,{Host:'untrusted.invalid'}),env),false);
@@ -62,10 +62,10 @@ test('Cloudflare Access roles, offline', async t=>{
     }
     assert.equal(calls,0);
   });
-  await t.test('only the owner gets admin access',async ()=>{
+  await t.test('a listed address gets admin access on any HTTPS host',async ()=>{
     assert.equal(await allowed(token),'admin');
-    assert.equal(await allowed(token,{...env,OWNER_EMAIL:undefined}),false);
-    assert.equal(await allowed(token,{...env,DASHBOARD_ORIGIN:undefined}),false);
+    assert.equal(await allowed(token,{...env,PARTNER_EMAILS:undefined}),false);
+    assert.equal(await authorize(request(token,'https://greengo-dashboard.example.workers.dev'),env),'admin');
     assert.equal(await allowed(await current.sign({aud:env.ACCESS_AUD})),'admin');
     assert.equal(await allowed(await current.sign({aud:['another',env.ACCESS_AUD]})),'admin');
     for (const claim of [{iss:'https://another.cloudflareaccess.com'}, {iss:issuer+'/'}, {type:'org'},
@@ -76,15 +76,16 @@ test('Cloudflare Access roles, offline', async t=>{
     }
     assert.equal(calls,1);
   });
-  await t.test('partner access needs an explicit signed address and is revocable',async ()=>{
+  await t.test('admin access needs an explicit signed address and is revocable',async ()=>{
     const address='partner@example.invalid';
     const config={...env,PARTNER_EMAILS:'first@example.invalid, '+address};
     const partner=await current.sign({email:address,role:'admin'});
     assert.equal(await allowed(partner),false);
-    assert.equal(await allowed(partner,config),'partner');
-    assert.equal(await allowed(await current.sign({email:'Partner@example.invalid'}),config),'partner');
-    assert.equal(await allowed(partner,{...env,PARTNER_EMAILS:'Partner@example.invalid'}),'partner');
-    assert.equal(await allowed(token,config),'admin');
+    assert.equal(await allowed(partner,config),'admin');
+    assert.equal(await allowed(await current.sign({email:'Partner@example.invalid'}),config),'admin');
+    assert.equal(await allowed(partner,{...env,PARTNER_EMAILS:'Partner@example.invalid'}),'admin');
+    assert.equal(await allowed(token,config),false);
+    assert.equal(await allowed(token,{...config,PARTNER_EMAILS:config.PARTNER_EMAILS+', '+email}),'admin');
     assert.equal(await allowed(partner,{...env,PARTNER_EMAILS:''}),false);
     assert.equal(await allowed(partner,{...env,PARTNER_EMAILS:'*@example.invalid'}),false);
     assert.equal(await allowed(await current.sign({email:address+'.other'}),config),false);

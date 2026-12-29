@@ -9,7 +9,7 @@ import {verifyWebhook} from './webhook.mjs';
 import {authorize} from './access.mjs';
 import {render} from './render.mjs';
 import {CourierFeed} from './couriers.mjs';
-import {DeliveryFeed,deliveriesEnabled,deliveryInterval} from './deliveries.mjs';
+import {DeliveryFeed,deliveriesEnabled} from './deliveries.mjs';
 import {createBackendAuth} from './backend-auth.mjs';
 
 export class GreenGoStore extends DurableObject {
@@ -68,9 +68,9 @@ function validDate(day){
 export default {
   async fetch(req,env){
     try{
-      const host=env.DASHBOARD_ORIGIN,events=env.EVENTS_ORIGIN;
-      const url=new URL(req.url);
-      if(url.protocol==='https:'&&url.origin===events&&events!==host){
+      const events=env.EVENTS_ORIGIN;
+      const url=new URL(req.url),host=url.origin;
+      if(url.protocol==='https:'&&typeof events==='string'&&url.origin===events){
         if(req.method!=='POST'||req.url!==events+'/stripe'||
           (req.headers.has('Host')&&req.headers.get('Host').toLowerCase()!==url.host))return deny(404);
         if(!liveEnabled(env))return deny(503);
@@ -108,7 +108,7 @@ export default {
           if(path==='/api/deliveries'){
             if(!deliveriesEnabled(env))return secure(Response.json({configured:false}));
             const data=await store(env).deliveries();
-            return data?secure(Response.json({...data,interval:deliveryInterval(env)})):deny(503);
+            return data?secure(Response.json(data)):deny(503);
           }
           const feed=path==='/api/couriers'?await store(env).couriers():await store(env).orders();
           return feed?secure(Response.json(feed)):deny(503);

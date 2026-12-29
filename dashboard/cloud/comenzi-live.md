@@ -47,7 +47,6 @@ Răspunsul așteptat este HTTP 200 cu `Content-Type: application/json` și lista
 |---|---|---|
 | `GREENGO_ADMIN_EMAIL` | Secret | Obligatoriu pentru lista de comenzi și lista nominală a curierilor. E-mailul contului de serviciu Admin dedicat dashboardului. |
 | `GREENGO_ADMIN_PASSWORD` | Secret | Obligatoriu, împreună cu e-mailul. Parola contului de serviciu; Workerul obține singur tokenul de sesiune. |
-| `GREENGO_DELIVERIES_INTERVAL` | Text | Implicit 120 de secunde. Setați `15` numai dacă backendul acceptă ritmul. |
 | `GREENGO_PICKUP_IS_NAME` | Text | Opțional. Setați `true` numai dacă `pickupAddress` conține exclusiv denumirea comercială. |
 
 Salvați schimbările de configurare pe versiunea instalată. Aceleași credențiale Admin activează și lista nominală a curierilor din `GET /api/admin/couriers` ([detalii](curieri-backend.md)). Numărul public al curierilor disponibili se citește fără autentificare și funcționează și fără credențiale.
@@ -56,7 +55,7 @@ Salvați schimbările de configurare pe versiunea instalată. Aceleași credenț
 
 1. Reîncărcați portalul autentificat și deschideți **Comenzi LIVE → În lucru**. Comparați la aceeași oră numărul comenzilor și fiecare etapă cu Administrare.
 2. Verificați suma, curierul nealocat, o ridicare întârziată și dispariția alertei după preluare. Comparați iar după intervalul de actualizare. Verificați și revenirea la **Plăți Stripe**.
-3. Verificați că **Curieri disponibili** afișează nume scurtate cu „Disponibil”/„Indisponibil” și că lista dispare la 45 de secunde de la ultima măsurare confirmată. O eroare de conexiune trebuie să rămână distinctă de o listă validă goală.
+3. Verificați că **Curieri disponibili** afișează nume scurtate cu „Disponibil”/„Indisponibil” și că lista dispare la 90 de secunde de la ultima măsurare confirmată. O eroare de conexiune trebuie să rămână distinctă de o listă validă goală.
 4. Pentru revenire, eliminați `GREENGO_ADMIN_EMAIL` și `GREENGO_ADMIN_PASSWORD`: comenzile apar neconfigurate, iar curierii revin la numărul public. Schimbați parola contului de serviciu în backend dacă a fost expusă.
 
 Codul de integrare este în [deliveries.mjs](deliveries.mjs) și [couriers.mjs](couriers.mjs). Pentru verificarea locală cu răspunsuri simulate, rulați din `dashboard/` comenzile de mai jos după instalarea [dependențelor de test](README.md#verificare-și-publicare).

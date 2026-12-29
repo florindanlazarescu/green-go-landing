@@ -5,7 +5,8 @@ import {adminEnabled,createBackendAuth} from './backend-auth.mjs';
 const backend='https://app.green-go.ro';
 const countPath='/api/users/available-couriers';
 const rosterPath='/api/admin/couriers';
-const maxAge=45000;
+// The browser polls once a minute; a roster stays valid long enough to survive one slow poll.
+const maxAge=90000,cacheFor=55000,failureCacheFor=30000;
 const isJSON=res=>res.status===200&&/^application\/json(?:\s*;|$)/i.test(res.headers.get('content-type')||'');
 
 async function getCount(){
@@ -72,7 +73,7 @@ export class CourierFeed {
     this.pending=readBackend(this.env,this.auth).catch(()=>null).then(value=>{
       this.value=value;
       // The cache must not extend a roster's remaining lifetime.
-      this.until=value?Math.min(Date.now()+10000,Date.parse(value.asOf)+maxAge):Date.now()+3000;
+      this.until=value?Math.min(Date.now()+cacheFor,Date.parse(value.asOf)+maxAge):Date.now()+failureCacheFor;
       this.pending=null;
       return value;
     });

@@ -20,7 +20,9 @@ async function sign(email,sub){
   const data=b64({alg:'RS256',kid,typ:'JWT'})+'.'+b64(claims);
   return data+'.'+Buffer.from(await crypto.subtle.sign(alg,privateKey,Buffer.from(data))).toString('base64url');
 }
+// Every address in PARTNER_EMAILS is an administrator; other signed addresses are refused.
 const admin=await sign(ownerEmail,'owner'),partner=await sign(partnerEmail,'partner');
+const unlisted=await sign('other@example.invalid','unlisted');
 const charge={object:'charge',livemode:true,id:'ch_SyntheticPrivate',created:iat-86400,amount:1700,
   amount_refunded:0,status:'succeeded',captured:true,disputed:false,currency:'ron',
   transfer_data:{destination:'acct_RestTest',amount:null},transfer:'tr_TestPrivate',
@@ -66,7 +68,7 @@ async function run(live){
   let refunded=0,denied=false,courierRequests=0;
   const server=new Miniflare(await convertV4MiniflareOptions({
     compatibilityDate:'2026-06-16',
-    bindings:{DASHBOARD_ORIGIN:dashboard,EVENTS_ORIGIN:events,OWNER_EMAIL:ownerEmail,ACCESS_TEAM_DOMAIN:team,ACCESS_AUD:aud,PARTNER_EMAILS:partnerEmail,
+    bindings:{EVENTS_ORIGIN:events,ACCESS_TEAM_DOMAIN:team,ACCESS_AUD:aud,PARTNER_EMAILS:ownerEmail+', '+partnerEmail,
       STRIPE_READ_KEY:sqlKey,STRIPE_DIRECT_KEY:directKey,...(live?{STRIPE_WEBHOOK_SECRET:secret}:{})},
     durableObjects:{REPORTS:{className:'GreenGoStore',useSQLite:true}},
     modules:[{type:'ESModule',path:path('cloud/test-live-entry.mjs'),contents},
@@ -156,9 +158,7 @@ async function run(live){
     return status;
   }
   async function checkPartnerStatus(status){
-    const {history,...publicStatus}=status;
-    if(status.failure)publicStatus.failure='FAILED';
-    assert.deepEqual(await state(partner),publicStatus);
+    assert.deepEqual(await state(partner),status);
   }
   try{
     for(const route of ['/','/api/status','/api/snapshot','/api/orders','/api/couriers','/api/deliveries','/api/refresh','/api/forecast','/stripe']){
@@ -168,12 +168,13 @@ async function run(live){
     await send(events+'/api/refresh',payment,404);
     await send(events+'/stripe?bypass=1',payment,404);
     await send(dashboard+'/stripe',payment,403);
-    await get('/api/refresh',partner,403,'POST');
-    await get('/api/snapshot',partner,403);
+    await get('/api/refresh',unlisted,403,'POST');
+    await get('/api/snapshot',unlisted,403);
+    await get('/api/snapshot',partner,404);
     await get('/api/snapshot',admin,404);
     await send(dashboard+'/api/orders',{headers:{'X-Green-Go':'1'}},403);
     await get('/api/orders','invalid',403);
-    await get('/api/orders',await sign('other@example.invalid','unlisted'),403);
+    await get('/api/orders',unlisted,403);
     await get('/api/orders?customer=1',admin,404);
     await get('/api/orders',partner,404,'POST');
     const auth={'Cf-Access-Jwt-Assertion':partner};
@@ -229,7 +230,8 @@ async function run(live){
     assert.equal(first.syncedAt,data.syncedAt);
     assert.deepEqual(await snapshot(),data);
     await checkPartnerStatus(first);
-    await get('/api/snapshot',partner,403);
+    await get('/api/snapshot',unlisted,403);
+    assert.deepEqual(JSON.parse(await get('/api/snapshot',partner)),data);
     const page=await get('/',partner);
     const {restaurants,forecast,...visible}=snapshotOf(page);
     assert.equal(forecast.version,0);
@@ -243,7 +245,7 @@ async function run(live){
     assert.ok(key);
     assert.deepEqual(ranked,{d,name:restaurant.brand,n:1,orders:1,unverified:0,gross:1700,fees:126,
       refunds:0,ref_n:0,app:300,appBack:0,net:174,missing:0});
-    assert.doesNotMatch(page,/id="refresh"/);
+    assert.match(page,/<button[^>]*id="refresh"/);
     const path='/api/customers?from='+d+'&to='+d;
     await get(path,'invalid',403);
     await get(path+'&from='+d,admin,400);
@@ -282,7 +284,7 @@ async function run(live){
         Origin:dashboard,...headers
       }
     },status);
-    await save(403,config,{'Cf-Access-Jwt-Assertion':partner});
+    await save(403,config,{'Cf-Access-Jwt-Assertion':unlisted});
     await save(403,config,{'Cf-Access-Jwt-Assertion':''});
     await save(403,config,{'X-Green-Go':'0'});
     await save(403,config,{Origin:events});

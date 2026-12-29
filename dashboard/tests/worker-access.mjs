@@ -35,7 +35,7 @@ const worker=`
 let calls=0;
 const server=new Miniflare(convertV4MiniflareOptions({
   compatibilityDate:'2026-06-16',
-  bindings:{DASHBOARD_ORIGIN:base,OWNER_EMAIL:'owner@example.invalid',ACCESS_TEAM_DOMAIN:domain,ACCESS_AUD:aud,PARTNER_EMAILS:'partner@example.invalid'},
+  bindings:{ACCESS_TEAM_DOMAIN:domain,ACCESS_AUD:aud,PARTNER_EMAILS:'owner@example.invalid, partner@example.invalid'},
   modules:[{type:'ESModule',path,contents:access+worker}],
   outboundService:async req=>{
     ++calls;
@@ -44,16 +44,16 @@ const server=new Miniflare(convertV4MiniflareOptions({
   }
 }));
 try{
-  for(const [changes,expected] of [[{},'admin'],[{email:'partner@example.invalid'},'partner'],[{email:'other@example.invalid'},false],[{exp:1},false],[{aud:['wrong']},false]]){
+  for(const [changes,expected] of [[{},'admin'],[{email:'partner@example.invalid'},'admin'],[{email:'other@example.invalid'},false],[{exp:1},false],[{aud:['wrong']},false]]){
     const token=await sign(changes);
     for(const url of [base+'/',base+'/api/orders','https://stripe-events.example.invalid/api/orders']){
       const response=await server.dispatchFetch(url,{headers:{'Cf-Access-Jwt-Assertion':token}});
       const text=await response.text();
       assert.equal(response.status,200,text.slice(0,200));
       const info=JSON.parse(text);
-      assert.equal(info.allowed,new URL(url).origin===base?expected:false,url);
+      assert.equal(info.allowed,expected,url);
     }
   }
   assert.equal(calls,1);
-  console.log('OK · Access in workerd, admin and partner roles, signature, time and audience checks');
+  console.log('OK · Access in workerd, every listed address is admin, signature, time and audience checks');
 }finally{await server.dispose()}

@@ -155,10 +155,11 @@ try{
           if(req.headers()['x-green-go']!=='1'||!req.headers().accept?.includes('application/json'))
             errors.push('Missing courier request headers');
           if(courierMode==='error')return route.fulfill({status:503,body:'Unavailable'});
-          const age=courierMode==='expired'?46000:courierMode==='expiring'?43000:0;
+          const age=courierMode==='expired'?91000:courierMode==='expiring'?88000:courierMode==='aged'?55000:0;
           const asOf=new Date(Date.parse(browserTime)-age).toISOString();
           const json=typeof courierMode==='number'?{asOf,available:courierMode}:
             courierMode==='fallback'?{asOf,available:2,rosterUnavailable:true}:
+            courierMode==='aged'?{asOf,available:2}:
             // A pre-change Worker shape without availability must not render as a roster.
             courierMode==='legacy'?{asOf,couriers:[{name:'Daria',online:true}]}:
             {asOf,couriers:courierMode==='empty'?[]:couriers};
@@ -174,7 +175,7 @@ try{
             deliveries[1].courier='Andrei';
           }
           if(workMode==='unsafe')deliveries[2].restaurant='<i data-injected>Restaurant</i>';
-          const json=workMode==='unconfigured'?{configured:false}:{asOf:browserTime,interval:120,deliveries};
+          const json=workMode==='unconfigured'?{configured:false}:{asOf:browserTime,deliveries};
           return route.fulfill({headers:{'Cache-Control':'private, no-store'},json});
         }
         if(url.pathname==='/api/orders'){
@@ -232,14 +233,14 @@ try{
       courierMode=mode;
       const before=courierReads;
       await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-      const state=typeof mode==='number'||mode==='fallback'?'count':
+      const state=typeof mode==='number'||mode==='fallback'||mode==='aged'?'count':
         ['expired','legacy'].includes(mode)?'error':mode==='expiring'?'ready':mode;
       await page.waitForSelector('#live-couriers[data-state="'+state+'"]');
       assert.ok(courierReads>before,'The courier panel should refresh when the tab becomes visible');
       if(state==='ready')return checkRoster();
       assert.doesNotMatch(await panel.textContent(),courierNames);
       if(state==='count'){
-        assert.equal((await panel.locator('[data-available-count]').innerText()).trim(),mode==='fallback'?'2':String(mode));
+        assert.equal((await panel.locator('[data-available-count]').innerText()).trim(),['fallback','aged'].includes(mode)?'2':String(mode));
         assert.equal(await panel.locator('[data-online-count]').count(),0);
         assert.match(await panel.innerText(),mode==='fallback'?/Lista nominală este temporar indisponibilă/:/disponibil/i);
         await fits(page);
@@ -261,6 +262,7 @@ try{
       await page.waitForSelector('#live-operations[data-state="'+state+'"]');
       assert.ok(await report.isHidden()&&await audio.isHidden()&&await search.isHidden());
       await checkRoster();
+      if(state!=='unconfigured'&&state!=='error')assert.match(await page.innerText('#subtitle'),/Actualizare la 1 min/);
       if(state!=='ready'){
         assert.equal(await operations.locator('[data-work-order]').count(),0);
         assert.doesNotMatch(await operations.innerText(),/Ograda Urbană|Băcănia Yama|#70[1-4]/);
@@ -356,13 +358,17 @@ try{
     await screenshot(page,'count-'+width,panel);
     if(role==='admin'&&process.argv.includes('--poll')){
       // No payment, navigation or visibility change while a courier checks in.
+      // Polls follow the snapshot's age: a 55-second-old count is re-read after 5 s,
+      // when the one-minute Worker cache has expired.
+      await refreshRoster('aged');
+      assert.match(await panel.innerText(),/Actualizare la 1 min/);
       const before=courierReads,previousPayments=reads;
       courierMode=3;
-      await page.waitForFunction(()=>document.querySelector('[data-available-count]')?.textContent==='3',null,{timeout:19500});
+      await page.waitForFunction(()=>document.querySelector('[data-available-count]')?.textContent==='3',null,{timeout:9500});
       assert.equal(courierReads,before+1);
       assert.equal(reads,previousPayments);
       // Only two seconds of this roster's lifetime remain. It must disappear
-      // before the next 15-second poll, even when the Stripe snapshot is still.
+      // before the next poll, even when the Stripe snapshot is still.
       await refreshRoster('expiring');
       const beforeExpiry=courierReads;
       courierMode=2;

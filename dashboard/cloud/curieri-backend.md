@@ -20,7 +20,7 @@ Exemplu fictiv de răspuns pentru lista nominală
 }
 ```
 
-- `asOf` indică momentul măsurării, în UTC. Portalul respinge listele cu o vechime de cel puțin 45 de secunde sau datate cu peste 5 secunde în viitor.
+- `asOf` indică momentul măsurării, în UTC. Portalul verifică lista o dată pe minut și respinge listele cu o vechime de cel puțin 90 de secunde sau datate cu peste 5 secunde în viitor.
 - `couriers` este lista completă a curierilor, fără paginare, ordonată după ID, cu o singură intrare per ID numeric pozitiv. Un răspuns gol valid confirmă că nu există curieri. Răspunsurile au `Cache-Control: no-store`.
 - `name` este numele din profil sau `null`. Backendul nu trimite e-mail, telefon, tarif sau poziție GPS.
 - `available` exprimă opțiunea curierului de a primi comenzi noi, declarată în aplicația GreenGO prin check-in.

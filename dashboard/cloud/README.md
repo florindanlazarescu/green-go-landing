@@ -6,16 +6,16 @@ Aplicația folosește un Worker separat de site-ul de prezentare. Rulează comen
 
 ## Configurare privată
 
-Copiază `cloud/wrangler.example.toml` în `cloud/wrangler.toml` și completează contul Cloudflare, cele două rute și zonele domeniilor. Configurează `DASHBOARD_ORIGIN` pentru pagina protejată și `EVENTS_ORIGIN` pentru notificările Stripe. Folosește origini HTTPS distincte, fără bară la sfârșit, în loc de domeniile demonstrative din documentație. Completează `ACCESS_TEAM_DOMAIN` cu domeniul echipei și `ACCESS_AUD` cu identificatorul aplicației Access. Fișierul de configurare local este ignorat de Git.
+Copiază `cloud/wrangler.example.toml` în `cloud/wrangler.toml` și completează contul Cloudflare, cele două rute și zonele domeniilor. Configurează `EVENTS_ORIGIN` pentru notificările Stripe. Folosește o origine HTTPS separată de pagina protejată, fără bară la sfârșit, în loc de domeniile demonstrative din documentație. Completează `ACCESS_TEAM_DOMAIN` cu domeniul echipei și `ACCESS_AUD` cu identificatorul aplicației Access. Fișierul de configurare local este ignorat de Git.
 
-Configurează `OWNER_EMAIL` cu adresa exactă a administratorului ca secret Cloudflare Workers. Fără aceasta, serverul refuză accesul. Adaugă separat `PARTNER_EMAILS` dacă este necesar. Verifică protecția Access pe întregul domeniu înainte de a configura secretul Stripe. Nu include valorile în depozit.
+Configurează `PARTNER_EMAILS` ca secret Cloudflare Workers, cu adresele administratorilor separate prin virgulă. Fără acesta, serverul refuză accesul. Verifică protecția Access pe întregul domeniu înainte de a configura secretul Stripe. Nu include valorile în depozit.
 
 ## Acces
 
 - Aplicația Cloudflare Access **GreenGO Dashboard** acoperă întregul hostname. Durata sesiunii este de 24 de ore. Cele două metode de conectare selectate explicit sunt **Cloudflare** și **One-time PIN**. Politica **GreenGO Dashboard - Administrator** include doar adresa proprietarului la **Emails** și impune **Require → Login Methods → Cloudflare**. Astfel, un cod primit pe e-mail nu permite accesul de administrator.
-- Politica **GreenGO Dashboard - Parteneri** permite numai adresele individuale aprobate, prin regula **Emails**. În Worker, secretul `PARTNER_EMAILS` conține aceleași adrese, separate prin virgulă. Nu stoca lista în proiect. Dacă secretul lipsește sau e gol, doar proprietarul poate intra.
-- Workerul validează semnătura Cloudflare Access, domeniul emitentului, identificatorul aplicației, intervalul de valabilitate și adresa semnată. Proprietarul și partenerii aprobați au aceleași drepturi în **Comenzi LIVE**, inclusiv pentru numele și adresele de e-mail ale clienților. Partenerii au acces și la raport, filtre, exporturile agregate și starea actualizării. În `cloud/access.mjs`, numai proprietarul primește rolul de administrator pentru actualizarea manuală, salvarea setărilor de prognoză și copia de pe PC.
-- La adăugarea sau retragerea unui partener, actualizează atât secretul din Worker, cât și regula din aplicația Cloudflare Access. La retragere, elimină întâi adresa din Worker și revocă sesiunile utilizatorului în Access. Lista de parteneri nu conferă drepturi administrative în Cloudflare sau Stripe.
+- Politica **GreenGO Dashboard - Parteneri** permite numai adresele individuale aprobate, prin regula **Emails**. În Worker, secretul `PARTNER_EMAILS` conține aceleași adrese, separate prin virgulă. Nu stoca lista în proiect. Dacă secretul lipsește sau e gol, nimeni nu poate intra.
+- Workerul validează semnătura Cloudflare Access, domeniul emitentului, identificatorul aplicației, intervalul de valabilitate și adresa semnată. Orice adresă din `PARTNER_EMAILS` primește în `cloud/access.mjs` rolul de administrator: raport, **Comenzi LIVE**, exporturi, actualizarea manuală, salvarea setărilor de prognoză și copia de pe PC. Workerul nu verifică hostname-ul; protecția depinde de Cloudflare Access și de semnătura verificată.
+- La adăugarea sau retragerea unui partener, actualizează atât secretul din Worker, cât și regula din aplicația Cloudflare Access. La retragere, elimină întâi adresa din Worker și revocă sesiunile utilizatorului în Access. Lista conferă drepturi de administrator doar în dashboard, nu în Cloudflare sau Stripe.
 - Identificatorul public al aplicației și domeniul echipei sunt în `cloud/wrangler.toml`. Dacă aplicația Access este recreată, actualizează `ACCESS_AUD` înainte de publicare. Păstrează `workers_dev` și `preview_urls` dezactivate și `run_worker_first` activ.
 - Nu publica `index.html`, `data/`, exporturile CSV ori fișierele serviciului de pe PC. Doar sigla și cele două fonturi ajung în directorul de resurse statice. Pagina HTML este construită după autorizare. Cloudflare Access controlează vizitatorii site-ului. Administratorii infrastructurii Cloudflare își păstrează drepturile existente.
 
@@ -29,7 +29,7 @@ Ruta privată GET `/api/customers?from=AAAA-LL-ZZ&to=AAAA-LL-ZZ` este disponibil
 
 ## Comenzi LIVE
 
-În **Comenzi LIVE** poți comuta între „În lucru” și „Plăți Stripe”. Orele sunt cele ale României. Cardul de curieri se verifică separat, la 15 secunde. O listă nominală expiră la 45 de secunde de la momentul raportării. [Detalii despre sursele de disponibilitate](curieri-backend.md).
+În **Comenzi LIVE** poți comuta între „În lucru” și „Plăți Stripe”. Orele sunt cele ale României. Cardul de curieri se verifică separat, o dată pe minut. O listă nominală expiră la 90 de secunde de la momentul raportării. [Detalii despre sursele de disponibilitate](curieri-backend.md).
 
 ### În lucru
 
@@ -37,7 +37,7 @@ Această vedere devine implicită după configurarea accesului la livrări. Cât
 
 1. Cereți echipei backend un cont de serviciu dedicat, cu rol Admin, fără OTP, folosit doar de acest Worker (procedura este în `INTEGRATIONS.md` din backend). Workerul se autentifică o dată prin `POST https://app.green-go.ro/api/users/login`, păstrează sesiunea doar în memorie și o reînnoiește cu 5 minute înainte de expirare. Căutarea comenzilor (`POST /api/deliveries/search`) folosește filtrul `AllDeliveries` și stările active din Administrare.
 2. Introduceți în Cloudflare, ca secrete ale Workerului privat, `GREENGO_ADMIN_EMAIL` și `GREENGO_ADMIN_PASSWORD`. Nu le scrieți în fișiere sau mesaje. Dacă lipsește oricare dintre ele, serverul nu interoghează aplicația de livrări. Dacă autentificarea eșuează, „În lucru” apare indisponibil (nu gol), iar Workerul reîncearcă după 60 s. Eliminarea secretelor dezactivează integrarea.
-3. Intervalul implicit este de 120 s, ca în aplicația Android. Doar după confirmarea frecvenței de către echipa backend, variabila `GREENGO_DELIVERIES_INTERVAL` cu valoarea `15` permite verificarea la 15 s. `merchantName` este preferat pentru denumirea restaurantului. Activați `GREENGO_PICKUP_IS_NAME=true` numai dacă echipa confirmă că `pickupAddress` este denumirea comercială. Altfel, în lipsa numelui se folosește ID-ul restaurantului.
+3. Comenzile se verifică o dată pe minut. Workerul păstrează ultimul răspuns 55 s și îl împarte între toți utilizatorii conectați, astfel că backendul primește cel mult o căutare pe minut, indiferent de numărul de ferestre deschise. `merchantName` este preferat pentru denumirea restaurantului. Activați `GREENGO_PICKUP_IS_NAME=true` numai dacă echipa confirmă că `pickupAddress` este denumirea comercială. Altfel, în lipsa numelui se folosește ID-ul restaurantului.
 4. Verificați numărul de comenzi în fiecare etapă, o ridicare întârziată și o comandă fără curier în raport cu Administrare, la aceeași oră. Comenzile de ieri încă active rămân în listă. Totalul sumelor este marcat incomplet dacă lipsește o valoare.
 
 Ruta privată `GET /api/deliveries` necesită Cloudflare Access și aceleași verificări ca lista de plăți. Workerul partajează temporar datele în memorie între cititori, fără a le adăuga în istoricul financiar sau în exporturi. La schimbarea filei se opresc verificările operaționale. O eroare de acces la backend, o listă paginată sau o comandă duplicată nu se afișează ca listă validă.
@@ -124,7 +124,7 @@ Raportul grupează sumele brute capturate după zi, oră locală și valoare în
 
 Înainte de înlocuire, fiecare zi din raportul precedent trebuie să își păstreze acoperirea plăților capturate și identificabile. Modificările de comisioane, rambursări și dispute sunt permise. În modul exclusiv SQL, o serie incompletă poate declanșa o singură reluare a perechii de interogări. În modul direct, datele incomplete, învechite sau erorile temporare permit până la trei reluări, după 5, 15 și 60 de secunde. Dacă diferența persistă, verifică în Stripe ziua afectată și sursa corecției. Raportul anterior rămâne activ.
 
-Administratorul poate vedea ultimele 20 de sincronizări, reluările și eventualele date afectate, precum și descărca raportul agregat prin `/api/snapshot`. Partenerii văd starea generală. Întârzierea sincronizării se semnalează după 15 minute de la o rulare așteptată. Separat, se semnalează un decalaj de cel puțin 3 ore între preluare și ora datelor Stripe. Alertele sunt afișate în aplicație.
+Administratorul poate vedea ultimele 20 de sincronizări, reluările și eventualele date afectate, precum și descărca raportul agregat prin `/api/snapshot`. Întârzierea sincronizării se semnalează după 15 minute de la o rulare așteptată. Separat, se semnalează un decalaj de cel puțin 3 ore între preluare și ora datelor Stripe. Alertele sunt afișate în aplicație.
 
 ## Copia de pe PC
 
@@ -137,7 +137,7 @@ Din rădăcina depozitului, rulează `npm ci` pentru Wrangler și Miniflare. În
 ```powershell
 node cloud/prepare.mjs
 node --test tests/access.mjs tests/jobs.mjs tests/stripe-cloud.mjs tests/history.mjs tests/recurrence.mjs tests/mirror.mjs tests/pc.mjs tests/coverage.mjs tests/closing.mjs tests/median.mjs tests/payment-histogram.mjs tests/direct.mjs tests/webhook.mjs tests/reconcile.mjs
-node --test tests/restaurants.mjs tests/orders.mjs tests/orders-cold.mjs tests/couriers.mjs tests/deliveries.mjs tests/forecast.mjs tests/forecast-cloud.mjs tests/greenfield.mjs
+node --test tests/restaurants.mjs tests/orders.mjs tests/orders-cold.mjs tests/couriers.mjs tests/deliveries.mjs tests/backend-auth.mjs tests/ci-config.mjs tests/forecast.mjs tests/forecast-cloud.mjs tests/greenfield.mjs
 node tests/sync.mjs
 node build.mjs --demo
 node tests/browser.cjs
@@ -153,5 +153,11 @@ node tests/cloud-integration.mjs
 node tests/live-integration.mjs
 npx wrangler deploy --config cloud/wrangler.example.toml --dry-run
 ```
+
+### Publicare automată
+
+Workflow-ul [deploy-dashboard.yml](../../.github/workflows/deploy-dashboard.yml) publică Workerul `greengo-dashboard` la fiecare push pe `main` care modifică `dashboard/**`. Îl poți porni și manual din **Actions → Deploy dashboard to Cloudflare Workers → Run workflow**. Rulează `node cloud/prepare.mjs` și testele fără browser, apoi publică doar codul.
+
+Configurația folosită în CI este generată de [ci-config.mjs](ci-config.mjs) din exemplu, fără `[vars]` și fără `[[routes]]`. Cu `keep_vars = true`, variabilele (`EVENTS_ORIGIN`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` etc.), secretele și domeniile personalizate rămân cele din **Workers & Pages → greengo-dashboard → Settings**. Acolo se modifică, nu în GitHub. Secretul `CLOUDFLARE_API_TOKEN` este cel folosit și pentru site și trebuie să permită editarea Workerelor. Testele Playwright nu rulează în CI; rulează-le local înainte de schimbări de interfață.
 
 Poți seta `MINIFLARE_PATH` pentru o instalare separată a Miniflare. Comanda cu `--dry-run` verifică pachetul local. Înainte de orice publicare separată, configurează valorile private și verifică domeniile, contul și politica Access. Verifică dacă o vizită fără sesiune cere autentificare pentru pagină, API și resurse.

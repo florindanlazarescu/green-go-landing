@@ -6,7 +6,8 @@ function watchDeliveries(panel,signal,denied,escape){
   ];
   const byStatus={IN_PROGRESS:'preparing',ACCEPTED:'preparing',READY_TO_PICK:'ready',PICKED_UP:'picked'};
   const labels=Object.fromEntries(stages.map(([id,label])=>[id,label]));
-  let filter='all',expanded=null,timer,request,rows=null,asOf,interval=120;
+  const interval=60;
+  let filter='all',expanded=null,timer,request,rows=null,asOf;
   const subtitle=$('#subtitle');
   panel.innerHTML=`<div class="work-stages" role="group" aria-label="Etapa comenzii">
     ${stages.map(([id,label,glyph])=>`<button type="button" data-stage="${id}" aria-pressed="${id===filter}" disabled>
@@ -93,7 +94,6 @@ function watchDeliveries(panel,signal,denied,escape){
     if(feed.configured===false)return unavailable('unconfigured');
     asOf=Date.parse(feed.asOf);
     if(!Number.isFinite(asOf)||!Array.isArray(feed.deliveries))throw Error();
-    interval=feed.interval===15?15:120;
     rows=feed.deliveries.map(r=>{
       if(!Object.hasOwn(byStatus,r.status)||!Number.isSafeInteger(r.orderId)||r.orderId<=0||
         (r.amount!=null&&(!Number.isSafeInteger(r.amount)||r.amount<0)))throw Error();
@@ -102,7 +102,7 @@ function watchDeliveries(panel,signal,denied,escape){
       return {...r,stage,late,deadline,pickedUp,created:Date.parse(r.created)};
     }).sort((a,b)=>(b.created||0)-(a.created||0)||b.orderId-a.orderId);
     panel.dataset.state=rows.length?'ready':'empty';
-    subtitle.textContent=panel.dataset.label='GreenGO · Verificat la '+roTime.format(asOf)+' · Actualizare la '+(interval===15?'15 s':'2 min');
+    subtitle.textContent=panel.dataset.label='GreenGO · Verificat la '+roTime.format(asOf)+' · Actualizare la 1 min';
     draw();
   }
   function stop(){

@@ -19,6 +19,7 @@ async function sign(email,sub){
   const data=b64({alg:'RS256',kid,typ:'JWT'})+'.'+b64(claims);
   return data+'.'+Buffer.from(await crypto.subtle.sign(alg,privateKey,Buffer.from(data))).toString('base64url');
 }
+// Every address in PARTNER_EMAILS is an administrator; other signed addresses are refused.
 const admin=await sign(ownerEmail,'owner'), partner=await sign(partnerEmail,'partner');
 const unlisted=await sign('other@example.invalid','unlisted');
 
@@ -113,7 +114,7 @@ const contents=`
 `;
 const start=password=>new Miniflare(convertV4MiniflareOptions({
   compatibilityDate:'2026-06-16',outboundService,
-  bindings:{DASHBOARD_ORIGIN:origin,OWNER_EMAIL:ownerEmail,ACCESS_TEAM_DOMAIN:team,ACCESS_AUD:aud,STRIPE_READ_KEY:'rk_live_fake',PARTNER_EMAILS:partnerEmail,
+  bindings:{ACCESS_TEAM_DOMAIN:team,ACCESS_AUD:aud,STRIPE_READ_KEY:'rk_live_fake',PARTNER_EMAILS:ownerEmail+', '+partnerEmail,
     GREENGO_COURIERS_PATH:legacyPath,GREENGO_COURIERS_TOKEN:legacyToken,
     GREENGO_ADMIN_EMAIL:adminEmail,GREENGO_ADMIN_PASSWORD:password},
   durableObjects:{REPORTS:{className:'GreenGoStore',useSQLite:true}},
@@ -196,7 +197,7 @@ try{
     assert.equal(response.status,200);
     assert.match(response.headers.get('Cache-Control'),/private, no-store/);
     const data=await response.json();
-    assert.equal(data.interval,120);
+    assert.equal(data.interval,undefined);
     assert.deepEqual(data.deliveries,[{orderId:310,status:'READY_TO_PICK',restaurant:'Restaurant #8',
       courier:'Teodor T.',amount:6500,created:'2026-12-01T10:00:00.000Z',deadline:null,pickedUp:null}]);
     const page=await (await send('/','GET',role)).text();
@@ -206,13 +207,14 @@ try{
   }
   assert.equal(deliveryRequests,1);
   assert.equal(logins,1,'Couriers and deliveries share one admin login after a cold start');
-  assert.equal((await send('/api/snapshot','GET',partner)).status,403);
+  assert.equal((await send('/api/snapshot','GET',unlisted)).status,403);
+  assert.equal((await send('/api/snapshot','GET',partner)).status,404);
   assert.equal((await send('/api/snapshot')).status,404);
   assert.deepEqual((await (await send('/api/status')).json()).history,[]);
-  assert.equal((await send('/api/refresh','POST',partner)).status,403);
+  assert.equal((await send('/api/refresh','POST',unlisted)).status,403);
   const initialStatus=await send('/api/status','GET',partner);
   assert.equal(initialStatus.status,200);
-  assert.deepEqual(await initialStatus.json(),{running:false,failure:null,end:null,syncedAt:null});
+  assert.deepEqual(await initialStatus.json(),{running:false,failure:null,end:null,syncedAt:null,history:[]});
   assert.deepEqual(calls,[],'No Stripe request should run for an unauthorized refresh');
   const first=await send('/');
   assert.equal(first.status,200);
@@ -231,7 +233,7 @@ try{
   assert.equal(state.failure,null,JSON.stringify({state,calls}));
   assert.equal(state.running,false,JSON.stringify({state,calls}));
   assert.equal(state.end,d);
-  const {history,...publicStatus}=state;
+  const {history}=state;
   assert.equal(history.length,1);
   assert.ok(Date.parse(history[0].started)<=Date.parse(state.syncedAt));
   assert.deepEqual(history[0],{started:history[0].started,ended:state.syncedAt,trigger:'manual',failure:null,refreshed});
@@ -246,27 +248,29 @@ try{
   assert.match(download.headers.get('Cache-Control'),/private, no-store/);
   assert.equal(download.headers.get('X-Content-Type-Options'),'nosniff');
   assert.deepEqual(await download.json(),snapshot);
-  assert.equal((await send('/api/snapshot','GET',partner)).status,403);
+  assert.equal((await send('/api/snapshot','GET',unlisted)).status,403);
+  assert.deepEqual(await (await send('/api/snapshot','GET',partner)).json(),snapshot);
   assert.equal((await send('/api/snapshot?anything=1')).status,404);
   assert.match(page,/<button[^>]*id="refresh"/);
   const partnerStatus=await send('/api/status','GET',partner);
   assert.equal(partnerStatus.status,200);
-  assert.deepEqual(await partnerStatus.json(),publicStatus);
+  assert.deepEqual(await partnerStatus.json(),state);
   const report=await send('/','GET',partner);
   assert.equal(report.status,200);
   const partnerPage=await report.text();
   assert.deepEqual(snapshotOf(partnerPage),snapshot);
   assert.match(partnerPage,/<button[^>]*id="export"[^>]*>.*Exportă CSV/);
   assert.match(partnerPage,/\$\('#export'\)\.onclick=csv/);
-  assert.doesNotMatch(partnerPage,/id="refresh"|Apasă „Actualizează”|butonul Actualizează/);
+  assert.match(partnerPage,/<button[^>]*id="refresh"/);
   for(const sensitive of [partnerEmail,ownerEmail,legacyToken,deliveryToken,adminPassword,adminEmail,roster.couriers[0].email,roster.couriers[0].phone]){
     assert.ok(![page,partnerPage,JSON.stringify(state)].some(body=>body.includes(sensitive)));
   }
   assert.equal((await send('/','GET',unlisted)).status,403);
-  assert.equal((await send('/api/refresh','POST',partner)).status,403);
+  assert.equal((await send('/api/refresh','POST',unlisted)).status,403);
+  assert.equal((await send('/api/refresh','POST',partner)).status,429);
   assert.equal((await send('/api/refresh','POST')).status,429);
   assert.equal(calls.length,4);
   assert.equal(logins,1,'The admin session is reused for the lifetime of the Durable Object');
   assert.equal((await server.dispatchFetch(origin+'/')).status,403);
-  console.log('OK · workerd Access, admin backend login, private courier roster, owner refresh, partner report and CSV, SQLite alarms and rate limit');
+  console.log('OK · workerd Access, admin backend login, private courier roster, refresh and report for every listed admin, refused unlisted addresses, SQLite alarms and rate limit');
 }finally{await server.dispose()}

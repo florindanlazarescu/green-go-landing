@@ -14,9 +14,6 @@ const localClock=new Intl.DateTimeFormat('sv-SE',{
 export function deliveriesEnabled(env){
   return adminEnabled(env);
 }
-export function deliveryInterval(env){
-  return env?.GREENGO_DELIVERIES_INTERVAL==='15'?15:120;
-}
 
 // Normalize instants and the Android API's legacy wall clock format. Never
 // interpret an offset-free ISO timestamp using the Worker's own time zone.
@@ -109,7 +106,8 @@ export class DeliveryFeed {
     this.#pending=load(this.#env,this.#auth).catch(()=>null).then(result=>{
       if(result){
         this.#snapshot=result;
-        this.#until=Date.now()+(deliveryInterval(this.#env)===15?14000:115000);
+        // Expires just before the browser's 60-second poll, so each poll sees a fresh read.
+        this.#until=Date.now()+55000;
       }
       this.#pending=null;
       return result;

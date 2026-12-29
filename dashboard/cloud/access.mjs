@@ -4,12 +4,10 @@ const teamHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/
 const algorithm = {name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256'};
 const utf8 = new TextDecoder('utf-8', {fatal: true});
 
-// Only the signed identity can select a role. No domain, wildcard or alias expansion.
-function roleFor(email,partners,owner) {
-  if(typeof email!=='string' || !/^[^\s,*@]+@[^\s,*@]+$/.test(email))return false;
-  if(email===owner)return 'admin';
-  if(typeof partners!=='string')return false;
-  return partners.split(',').some(address=>address.trim().toLowerCase()===email.toLowerCase())?'partner':false;
+// Every signed address listed in PARTNER_EMAILS is an administrator. No domain, wildcard or alias expansion.
+function roleFor(email,admins) {
+  if(typeof email!=='string' || !/^[^\s,*@]+@[^\s,*@]+$/.test(email) || typeof admins!=='string')return false;
+  return admins.split(',').some(address=>address.trim().toLowerCase()===email.toLowerCase())?'admin':false;
 }
 
 function decode(segment) {
@@ -44,9 +42,7 @@ async function signingKey(issuer, kid) {
 export async function authorize(request, env) {
   try {
     const url = new URL(request.url);
-    const origin=env.DASHBOARD_ORIGIN;
-    if(url.protocol!=='https:'||typeof env.OWNER_EMAIL!=='string'||!/^[^\s,*@]+@[^\s,*@]+$/.test(env.OWNER_EMAIL))return false;
-    if (url.origin !== origin || url.username || url.password) return false;
+    if (url.protocol !== 'https:' || url.username || url.password) return false;
     const host = request.headers.get('Host');
     if (host !== null && host.toLowerCase() !== url.host) return false;
     const {ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud} = env;
@@ -75,7 +71,7 @@ export async function authorize(request, env) {
       Number.isSafeInteger(p.exp) && p.exp > now &&
       Number.isSafeInteger(p.nbf) && p.nbf <= now &&
       Number.isSafeInteger(p.iat) && p.iat <= now;
-    return valid && roleFor(p.email,env.PARTNER_EMAILS,env.OWNER_EMAIL);
+    return valid && roleFor(p.email,env.PARTNER_EMAILS);
   } catch {
     // Missing configuration, bad tokens and certificate failures all deny access.
     return false;
