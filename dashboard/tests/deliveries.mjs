@@ -12,7 +12,7 @@ const b64=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
 const granted=()=>{
   const expires=Math.floor(Date.now()/1000)+3600;
   const token=b64({alg:'HS256'})+'.'+b64({sub:'1',exp:expires})+'.synthetic';
-  return {token,res:Response.json({action:'authenticated',token,userToken:{token,expires}})};
+  return {token,res:Response.json({action:'authenticated',token:'',userToken:{token,expires}})};
 };
 // Simulated backend: the admin login succeeds unless overridden; every other
 // request is a delivery search answered by respond().

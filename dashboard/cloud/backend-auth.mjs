@@ -17,11 +17,17 @@ function payloadExpiry(token){
   }catch{return null}
 }
 
-function expiry(data){
+function expiry(data,token){
   const declared=data?.userToken?.expires;
-  const times=[Number.isSafeInteger(declared)&&declared>0?declared*1000:null,payloadExpiry(data.token)]
+  const times=[Number.isSafeInteger(declared)&&declared>0?declared*1000:null,payloadExpiry(token)]
     .filter(time=>time!==null);
   return times.length?Math.min(...times):null;
+}
+
+// Only the reason is logged, never the credentials or the token. Visible in the Worker's real-time logs.
+function failed(reason){
+  console.warn('GreenGO admin login failed: '+reason);
+  return null;
 }
 
 export function createBackendAuth(env,options={}){
@@ -38,17 +44,20 @@ export function createBackendAuth(env,options={}){
         body:JSON.stringify({email:env.GREENGO_ADMIN_EMAIL,password:env.GREENGO_ADMIN_PASSWORD})
       });
       if(res.status!==200||res.redirected||
-        !/^application\/json(?:\s*;|$)/i.test(res.headers.get('content-type')||''))throw 0;
+        !/^application\/json(?:\s*;|$)/i.test(res.headers.get('content-type')||''))return failed('HTTP '+res.status);
       const data=await res.json();
       res=null;
-      if(data?.action!=='authenticated'||typeof data.token!=='string'||!jwtShape.test(data.token))return null;
-      const expiresAt=expiry(data);
-      if(expiresAt===null||expiresAt<=now()+margin)return null;
-      jwt=data.token;
+      // The backend returns the session JWT in userToken.token; the top-level token is empty.
+      const token=data?.userToken?.token;
+      if(data?.action!=='authenticated'||typeof token!=='string'||!jwtShape.test(token))
+        return failed('unexpected response, action '+JSON.stringify(String(data?.action).slice(0,32)));
+      const expiresAt=expiry(data,token);
+      if(expiresAt===null||expiresAt<=now()+margin)return failed('missing or near expiry');
+      jwt=token;
       refreshAt=expiresAt-margin;
       return jwt;
-    }catch{
-      return null;
+    }catch(error){
+      return failed(error?.name||'request error');
     }finally{
       await res?.body?.cancel().catch(()=>{});
       if(!jwt)blockedUntil=now()+backoff;

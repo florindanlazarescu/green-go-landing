@@ -19,7 +19,7 @@ function mockBackend(t,{login,roster=()=>Response.json(feed()),checkout=()=>Resp
       if(login)return login();
       const expires=Math.floor(Date.now()/1000)+3600;
       backend.token=b64({alg:'HS256'})+'.'+b64({sub:'1',exp:expires})+'.synthetic';
-      return Response.json({action:'authenticated',token:backend.token,userToken:{token:backend.token,expires}});
+      return Response.json({action:'authenticated',token:'',userToken:{token:backend.token,expires}});
     }
     if(url===rosterURL){
       backend.rosters.push(init);

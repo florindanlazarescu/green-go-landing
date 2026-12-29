@@ -9,7 +9,8 @@ const start=Date.UTC(2026,11,1,10);
 const b64=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
 const jwt=(exp,tag='s')=>b64({alg:'HS256'})+'.'+b64({sub:'1',exp})+'.'+tag;
 const seconds=ms=>Math.floor(ms/1000);
-const granted=(token,expires)=>Response.json({action:'authenticated',token,userToken:{token,expires}});
+// Same shape as the backend LoginResponse: the JWT is only in userToken.token.
+const granted=(token,expires)=>Response.json({action:'authenticated',email:'admin@example.invalid',token:'',userToken:{id:1,email:'admin@example.invalid',token,expires,merchantId:null,available:false}});
 
 // Simulated backend: logins are served from a queue, feed calls by a handler.
 function backend(logins,feed=()=>new Response('ok')){
@@ -69,19 +70,21 @@ test('Login sends exact JSON credentials; the feed request carries the bearer an
   assert.equal(init.headers.Authorization,undefined,'Caller options must not be mutated');
 });
 
-test('Invalid login responses yield null, never reach the feed, and back off for 60 s',async()=>{
+test('Invalid login responses yield null, never reach the feed, and back off for 60 s',async t=>{
+  const warnings=t.mock.method(console,'warn',()=>{});
   const ok=jwt(seconds(start)+3600);
   const cases=[
-    Response.json({action:'otp',token:ok,userToken:{expires:seconds(start)+3600}}),
+    Response.json({action:'otp_required',email:'admin@example.invalid',maskedPhone:'07** *** 123',userId:1,token:ok}),
     Response.json({action:'authenticated',userToken:{expires:seconds(start)+3600}}),
     ...['abc','a.b','a.b.c d','a.b.c.d','a.b+.c'].map(token=>granted(token,seconds(start)+3600)),
     granted(b64({})+'.'+b64({sub:1})+'.s',undefined),
-    Response.json({action:'authenticated',token:b64({})+'.'+b64({sub:1})+'.s',userToken:{expires:'soon'}}),
+    Response.json({action:'authenticated',userToken:{token:b64({})+'.'+b64({sub:1})+'.s',expires:'soon'}}),
+    Response.json({action:'authenticated',token:ok,userToken:{expires:seconds(start)+3600}}),
     granted(jwt(seconds(start)+240),seconds(start)+240),
     granted(jwt(seconds(start)+3600),seconds(start)-1),
-    Response.json({action:'authenticated',token:ok},{status:401}),
-    Response.json({action:'authenticated',token:ok},{status:403}),
-    new Response(JSON.stringify({action:'authenticated',token:ok}),{headers:{'Content-Type':'text/html'}}),
+    Response.json({action:'authenticated',userToken:{token:ok,expires:seconds(start)+3600}},{status:401}),
+    Response.json({action:'authenticated',userToken:{token:ok,expires:seconds(start)+3600}},{status:403}),
+    new Response(JSON.stringify({action:'authenticated',userToken:{token:ok,expires:seconds(start)+3600}}),{headers:{'Content-Type':'text/html'}}),
     new Response('{',{headers:{'Content-Type':'application/json'}}),
     new Response(null,{status:302,headers:{Location:'https://example.invalid/'}}),
     ()=>{throw Error('network down')}
@@ -97,6 +100,13 @@ test('Invalid login responses yield null, never reach the feed, and back off for
     assert.equal((await state.auth.authorizedFetch(feedUrl,{})).status,200);
     assert.equal(state.logins,2);
   }
+  // One reason per failed login, without the credentials or any token.
+  const logged=warnings.mock.calls.map(call=>call.arguments.join(' '));
+  assert.equal(logged.length,cases.length);
+  assert.ok(logged.every(line=>line.startsWith('GreenGO admin login failed: ')));
+  assert.ok(logged.includes('GreenGO admin login failed: HTTP 401'));
+  assert.ok(logged.includes('GreenGO admin login failed: unexpected response, action "otp_required"'));
+  assert.ok(!logged.some(line=>[env.GREENGO_ADMIN_PASSWORD,env.GREENGO_ADMIN_EMAIL,ok].some(secret=>line.includes(secret))));
 });
 
 test('Earliest expiry wins; the session is refreshed 5 minutes before it',async()=>{
@@ -196,5 +206,6 @@ test('No secret appears in logs, results or propagated errors',async t=>{
     .map(s=>s.replace(/[\\^$.*+?()[\]{}|]/g,'\\$&')).join('|')));
   assert.deepEqual(Object.keys(state.auth),['authorizedFetch']);
   assert.equal(JSON.stringify(state.auth),'{}');
-  assert.deepEqual(logged,[]);
+  // A failed login logs only the error name; the message carrying the password is dropped.
+  assert.deepEqual(logged,[['GreenGO admin login failed: Error']]);
 });

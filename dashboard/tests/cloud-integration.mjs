@@ -53,7 +53,7 @@ async function outboundService(req){
     assert.equal(req.headers.get('Cf-Access-Jwt-Assertion'),null);
     const {email,password}=await req.json();
     if(email!==adminEmail||password!==adminPassword)return Response.json({message:'Invalid credentials'},{status:401});
-    return Response.json({action:'authenticated',token:deliveryToken,userToken:{token:deliveryToken,expires:sessionExpiry}});
+    return Response.json({action:'authenticated',token:'',userToken:{token:deliveryToken,expires:sessionExpiry}});
   }
   if(req.url==='https://app.green-go.ro/api/deliveries/search'){
     deliveryRequests++;
