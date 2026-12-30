@@ -5,7 +5,7 @@ const path=name=>new URL(name,import.meta.url);
 const read=name=>readFileSync(path(name),'utf8').replaceAll('\r\n','\n');
 const src=name=>read('../src/'+name);
 const fonts=['manrope-latin-wght-normal.woff2','manrope-latin-ext-wght-normal.woff2'];
-const files=[...fonts,'greengo.png'];
+const files=[...fonts,'greengo.png','comanda-noua.wav'];
 for (const dir of ['public/assets','generated']) mkdirSync(path(dir),{recursive:true});
 for (const file of files) copyFileSync(path('../assets/'+file),path('public/assets/'+file));
 assert.deepEqual(readdirSync(path('public')),['assets']);

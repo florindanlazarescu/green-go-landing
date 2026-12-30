@@ -3,7 +3,7 @@
 #live-tabs{display:flex;align-items:center;padding:4px;gap:3px;background:#edf3f0;border-radius:12px;flex:none}
 #live-tabs button{font-size:13px;font-weight:720;color:#526960;padding:0 16px;min-height:38px;white-space:nowrap;border-radius:9px}
 #live-tabs button[aria-pressed=true]{color:var(--deep);background:white;box-shadow:0 1px 5px #0f43231a}
-.live-title.working .actions,#live-operations [hidden],#live-payments[hidden],#live-operations[hidden]{display:none}
+.live-title.working #export,#live-operations [hidden],#live-payments[hidden],#live-operations[hidden]{display:none}
 #live-operations{padding:var(--pad)}
 .work-stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 [data-stage=all]{--phase:#00694e}
@@ -137,6 +137,14 @@ button.work-grid:hover,button.work-grid[aria-expanded=true]{background:#f6faf8}
 #live-list small,.live-history small{display:block;color:var(--muted);font-size:12px;font-weight:550;margin-top:3px}
 .live-status{display:inline-flex;align-items:center;vertical-align:middle;gap:9px;font-weight:650;font-size:13px;color:var(--ink)}
 #live-list .live-new,#live-audio[aria-pressed=true]{background:#e5f8ee;color:var(--deep);border-color:#9dd6bd}
+#live-sound{display:flex}
+#live-audio[aria-pressed=true]{border-radius:10px 0 0 10px}
+#live-sound-test{min-width:42px;padding:0 10px;gap:4px;color:var(--deep);border-color:#9dd6bd;border-left:none;border-radius:0 10px 10px 0}
+#live-sound-test[hidden]{display:none}
+@media(max-width:1050px){#live-sound-test span{display:none}}
+@media(max-width:720px){#live-sound{flex:auto}#live-sound-test{flex:none}}
+@media(max-width:390px){#live-sound .btn,.live-title #export{padding:0 8px;gap:5px}}
+@media(max-width:345px){.live-title #export svg{display:none}}
 #live-list .live-new td:first-child{box-shadow:inset 3px 0 0 #10a86d}
 #live-nav{justify-content:flex-end;font-size:13px;font-weight:700;border-top:1px solid var(--line);padding-top:16px}
 #live-nav button{width:36px;height:36px;border:1px solid var(--line);border-radius:9px}

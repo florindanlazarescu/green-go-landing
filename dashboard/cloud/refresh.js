@@ -23,6 +23,8 @@ function watchStripe(reopen,ordersView){
   show(idle);
   if(!SYNC_ENABLED&&button){button.disabled=true;button.title=disabled}
   const baseline=SNAPSHOT?Date.parse(SNAPSHOT.syncedAt||SNAPSHOT.refreshed):0;
+  const watchingPayments=()=>!!ordersView?.listening();
+  const followUpdates=()=>!document.hidden||watchingPayments();
   let running=false,queuedStart=false;
   async function request(start){
     const res=await fetch(start?'/api/refresh':'/api/status',{
@@ -94,7 +96,7 @@ function watchStripe(reopen,ordersView){
       const forecastChange=SNAPSHOT?.forecast && state.forecastVersion>SNAPSHOT.forecast.version;
       const changed=Date.parse(state.syncedAt)>baseline||restaurantChange||forecastChange;
       if(ordersView?.mounted()){
-        if(!document.hidden||state.failure==='ACCESS')await ordersView.sync(state,changed?reopen:null);
+        if(followUpdates()||state.failure==='ACCESS')await ordersView.sync(state,changed?reopen:null);
         if(state.failure)return failed(state.failure);
         show(idle);
         return;
@@ -122,13 +124,14 @@ function watchStripe(reopen,ordersView){
   }
   button?.addEventListener('click',()=>refresh(true));
   function checkForUpdate(){
-    if(window.greenPC?.enabled()||(!document.hidden&&!document.querySelector('dialog[open]:not(#live-detail)')))refresh(false);
+    if(window.greenPC?.enabled()||watchingPayments()||(!document.hidden&&!document.querySelector('dialog[open]:not(#live-detail)')))refresh(false);
   }
   // Only poll the stored report status here. Each tab can enter or leave
-  // webhook mode without a reload. Background PC copies retain the slow poll.
+  // webhook mode without a reload. Only an opted-in payment view keeps the
+  // live cadence in the background. The browser may still throttle timers.
   let timer,delay;
   function scheduleChecks(){
-    const ms=SYNC_ENABLED&&window.greenSyncStatus?.mode==='live'&&!document.hidden?15000:90000;
+    const ms=SYNC_ENABLED&&window.greenSyncStatus?.mode==='live'&&followUpdates()?15000:90000;
     if(ms===delay)return;
     if(delay)clearInterval(timer);
     delay=ms;
@@ -136,5 +139,7 @@ function watchStripe(reopen,ordersView){
   }
   scheduleChecks();
   document.addEventListener('visibilitychange',()=>{scheduleChecks();checkForUpdate()});
+  window.addEventListener('green-listening',scheduleChecks);
+  window.addEventListener('online',checkForUpdate);
   refresh(false);
 }

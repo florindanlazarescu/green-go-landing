@@ -43,7 +43,7 @@ export class GreenGoStore extends DurableObject {
   async alarm(){await this.jobs.step()}
 }
 
-const assets=new Set(['/assets/greengo.png','/assets/manrope-latin-wght-normal.woff2','/assets/manrope-latin-ext-wght-normal.woff2']);
+const assets=new Set(['/assets/greengo.png','/assets/manrope-latin-wght-normal.woff2','/assets/manrope-latin-ext-wght-normal.woff2','/assets/comanda-noua.wav']);
 function secure(response,nonce){
   const headers=new Headers(response.headers);
   headers.set('Cache-Control','private, no-store, max-age=0');

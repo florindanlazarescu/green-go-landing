@@ -112,36 +112,118 @@ const ordersView=(()=>{
   function audioLabel(on){
     const button=$('#live-audio');
     button.setAttribute('aria-pressed',String(on));
+    $('#live-sound-test').hidden=!on;
     button.innerHTML=`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M3 9h4l5-5v16l-5-5H3z"/>${on?'<path d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>':'<path d="m16 9 6 6m0-6-6 6"/>'}</svg>
       Sunet ${on?'pornit':'oprit'}`;
   }
+  const listening=()=>!!session?.audio;
+  const listeningChanged=()=>window.dispatchEvent(new Event('green-listening'));
+  function stopSound(s){
+    const sound=s.audio;
+    if(!sound)return;
+    s.audio=null;
+    sound.channel?.close();
+    for(const release of sound.locks)release();
+    sound.ctx.close().catch(()=>{});
+    listeningChanged();
+  }
+  function soundUnavailable(s){
+    stopSound(s);
+    if(session!==s)return;
+    audioLabel(false);
+    notify('Nu am putut porni soneria. Apasă din nou pe „Sunet oprit”.');
+  }
   async function toggleSound(s){
     const button=$('#live-audio');
+    if(s.audio){
+      stopSound(s);
+      audioLabel(false);
+      return;
+    }
     button.disabled=true;
+    button.setAttribute('aria-busy','true');
     try{
-      if(s.audio){await s.audio.close();s.audio=null}
-      else{
-        s.audio=new AudioContext();
-        await s.audio.resume();
-      }
+      // Unlock playback inside the user gesture, before awaiting the private asset.
+      const sound=s.audio={ctx:new AudioContext(),next:0,locks:new Set(),heard:new Set()};
+      // Other tabs may discover this payment much later. Exchange only the
+      // existing opaque payment hashes in memory, never customer data.
+      try{
+        sound.channel=new BroadcastChannel('greengo-payment-alert');
+        sound.channel.onmessage=({data})=>{
+          if(!Array.isArray(data))return;
+          for(const id of data)if(typeof id==='string')sound.heard.add(id);
+          while(sound.heard.size>256)sound.heard.delete(sound.heard.values().next().value);
+        };
+      }catch{/* A restricted browser can still play the alert in this tab. */}
+      listeningChanged();
+      // When the page opens on deliveries no Stripe rows have been requested.
+      // Catch up silently on opt-in, before considering additions to the feed.
+      const baseline=s.work&&(s.deferred||!s.rows);
+      sound.initializing=!!baseline;
+      const ready=sound.ctx.resume();
+      const catchUp=baseline?sync(s.deferred||window.greenSyncStatus||{}).then(()=>{
+        sound.initializing=false;
+        if(!s.rows||s.retry)throw Error('ALERT_BASELINE');
+      }):null;
+      s.deferred=null;
+      const [res]=await Promise.all([
+        fetch('/assets/comanda-noua.wav',{mode:'same-origin',credentials:'same-origin',
+          redirect:'error',signal:AbortSignal.any([s.abort.signal,AbortSignal.timeout(12000)])}),
+        ready,catchUp
+      ]);
+      if(!res.ok)throw Error('ALERT_UNAVAILABLE');
+      sound.buffer=await sound.ctx.decodeAudioData(await res.arrayBuffer());
+      if(session!==s||s.audio!==sound)return;
+      if(sound.ctx.state!=='running')throw Error('ALERT_SUSPENDED');
+      audioLabel(true);
+      if(sound.pending){chime(s,sound.pending);sound.pending=null}
     }catch{
-      s.audio=null;
-      if(session===s)notify('Sunetul nu este disponibil în acest browser.');
+      soundUnavailable(s);
     }finally{
-      if(session===s){button.disabled=false;audioLabel(!!s.audio)}
+      if(session===s){button.disabled=false;button.removeAttribute('aria-busy')}
     }
   }
-  function chime(ctx){
-    if(!ctx||ctx.state!=='running'||document.hidden)return;
-    const tone=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime;
-    tone.frequency.setValueAtTime(660,t);
-    tone.frequency.setValueAtTime(880,t+.11);
-    gain.gain.setValueAtTime(.001,t);
-    gain.gain.exponentialRampToValueAtTime(.12,t+.02);
-    gain.gain.exponentialRampToValueAtTime(.001,t+.45);
-    tone.connect(gain);gain.connect(ctx.destination);
-    tone.start(t);tone.stop(t+.46);
+  // An explicit preview uses the same recording without creating a payment.
+  async function chime(s,batch=null){
+    const sound=s.audio;
+    if(!sound||sound.initializing)return;
+    if(!sound.buffer){
+      if(!batch)return;
+      sound.pending={version:batch.version,ids:[...new Set([...(sound.pending?.ids||[]),...batch.ids])]};
+      return;
+    }
+    try{
+      const {ctx,buffer}=sound;
+      if(ctx.state!=='running')await ctx.resume();
+      const play=()=>{
+        if(session!==s||s.audio!==sound||batch?.ids.every(id=>sound.heard.has(id)))return;
+        const source=ctx.createBufferSource();
+        source.buffer=buffer;
+        source.connect(ctx.destination);
+        // Preserve the spoken ending if two refreshes arrive close together.
+        const at=Math.max(ctx.currentTime,sound.next);
+        source.start(at);
+        sound.next=at+buffer.duration;
+        if(batch){
+          for(const id of batch.ids)sound.heard.add(id);
+          while(sound.heard.size>256)sound.heard.delete(sound.heard.values().next().value);
+          sound.channel?.postMessage(batch.ids);
+        }
+        return new Promise(resolve=>{
+          const release=()=>{sound.locks.delete(release);resolve()};
+          sound.locks.add(release);
+          source.onended=release;
+        });
+      };
+      // Two tabs may finish the same refresh before either hears the other.
+      // Hold the lock only during playback, never while waiting for an order.
+      if(batch&&navigator.locks){
+        await navigator.locks.request('greengo-alert:'+batch.version,{ifAvailable:true},lock=>lock&&play());
+      }else await play();
+    }catch{
+      if(s.audio===sound)soundUnavailable(s);
+    }
   }
   function apply(s,feed){
     const previous=s.rows&&new Set(s.rows.map(r=>r.id));
@@ -169,7 +251,12 @@ const ordersView=(()=>{
     $('#synced').textContent='Actualizat '+localTimestamp.format(new Date(Math.max(Date.parse(s.syncedAt),Date.parse(s.refreshed))));
     $('#asof').textContent='Plăți până la '+roTime.format(new Date(s.refreshed))+' · ora României';
     reportStatus();
-    if(!s.work&&matches.some(r=>s.fresh.has(r.id)))chime(s.audio);
+    if(added.length&&s.audio){
+      // Hidden payment filters must not silence today's operations view.
+      const eligible=s.work?added.filter(r=>r.day===s.day):matches.filter(r=>s.fresh.has(r.id));
+      const ids=eligible.map(r=>r.id);
+      if(ids.length)chime(s,{version:s.syncedAt,ids});
+    }
   }
   function denied(){
     leave(false);
@@ -181,7 +268,7 @@ const ordersView=(()=>{
     if(!s)return;
     if(refreshOtherTabs)s.reopen=refreshOtherTabs;
     if(state.failure==='ACCESS')return denied();
-    if(s.work){s.deferred=state;return}
+    if(s.work&&!s.audio){s.deferred=state;return}
     if(s.loading)return;
     if(s.rows&&(!state.syncedAt||Date.parse(state.syncedAt)<=Date.parse(s.syncedAt))&&
        (!state.syncedAt||(state.restaurantVersion||null)===s.version)&&!s.retry){
@@ -216,9 +303,9 @@ const ordersView=(()=>{
     s.abort.abort();
     s.work?.abort();
     clearTimeout(s.timer);
-    s.audio?.close().catch(()=>{});
+    stopSound(s);
     $('#live-detail')?.close();
-    $('#live-audio')?.remove();
+    $('#live-sound')?.remove();
     $('#live-tabs')?.remove();
     $('.titlebar').classList.remove('live-title','working');
     $('#export').hidden=false;
@@ -232,7 +319,10 @@ const ordersView=(()=>{
     $('#live-active-tab').setAttribute('aria-pressed',String(work));
     $('#live-payments-tab').setAttribute('aria-pressed',String(!work));
     $('.titlebar').classList.toggle('working',work);
-    $('#live-audio').hidden=$('#export').hidden=$('#live-payments').hidden=work;
+    $('#export').hidden=$('#live-payments').hidden=work;
+    $('#live-audio').title=work
+      ?'Sonerie și anunț în română pentru plățile noi de azi, inclusiv în fundal.'
+      :'Sonerie și anunț în română pentru plățile noi care corespund filtrelor, inclusiv în fundal.';
     $('#live-operations').hidden=!work;
     if(work){
       s.work=new AbortController();
@@ -244,6 +334,7 @@ const ordersView=(()=>{
       sync(s.deferred||{});
       s.deferred=null;
     }
+    if(s.audio)listeningChanged();
   }
   function render(){
     $('#subtitle').classList.remove('partial');
@@ -261,9 +352,19 @@ const ordersView=(()=>{
     </div>`);
     $('#live-active-tab').onclick=()=>choose(s,true);
     $('#live-payments-tab').onclick=()=>choose(s,false);
-    button.insertAdjacentHTML('beforebegin','<button id="live-audio" class="btn" title="Semnal sonor la o plată nouă care corespunde filtrelor, cât timp fila este vizibilă"></button>');
+    button.insertAdjacentHTML('beforebegin',`<div id="live-sound">
+      <button id="live-audio" type="button" class="btn"></button>
+      <button id="live-sound-test" type="button" class="btn" aria-label="Testează soneria și vocea" title="Testează soneria și vocea" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1.5-.86l13 8a1 1 0 0 1 0 1.72l-13 8A1 1 0 0 1 6 20z"/></svg>
+        <span>Test</span>
+      </button>
+    </div>`);
     audioLabel(false);
     $('#live-audio').onclick=()=>toggleSound(s);
+    $('#live-sound-test').onclick=async({currentTarget:test})=>{
+      test.disabled=true;
+      try{await chime(s)}finally{test.disabled=false}
+    };
     $('#view').innerHTML=`<section class="card" id="live-couriers" data-state="loading" aria-label="Disponibilitatea curierilor">
       ${ggMark('bike')}
       <div class="fleet-status" role="status"><h2>Curieri disponibili</h2><p>Se verifică disponibilitatea…</p></div>
@@ -323,5 +424,5 @@ const ordersView=(()=>{
     choose(s,document.body.dataset.deliveries==='true');
   }
   window.addEventListener('pagehide',()=>leave(false));
-  return {render,leave,sync,csv,mounted:()=>!!session,refreshed:()=>session?.refreshed};
+  return {render,leave,sync,csv,listening,mounted:()=>!!session,refreshed:()=>session?.refreshed};
 })();

@@ -1,6 +1,6 @@
 // Run node cloud/prepare.mjs first. All data is synthetic, all requests intercepted.
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {mkdirSync,readFileSync} from 'node:fs';
 import {createRequire,registerHooks} from 'node:module';
 import {homedir} from 'node:os';
@@ -20,6 +20,11 @@ const {render}=await import('../cloud/render.mjs');
 hooks.deregister();
 
 const origin='https://green-go.invalid';
+const soundPath='/assets/comanda-noua.wav';
+const sound=readFileSync(new URL('../cloud/public'+soundPath,import.meta.url));
+assert.equal(createHash('sha256').update(sound).digest('hex'),
+  '4a337248cf551e219537c1e8eb2c8e60710daa43d485977836db4223e52433f4',
+  'The dashboard must serve the approved Romanian classic phone recording');
 const today='2026-12-22',yesterday='2026-12-21';
 const initial=today+'T17:43:00.000Z',restaurantVersion=today+'T10:00:00.000Z';
 const client={client:'Andrei Popescu',email:'andrei@example.invalid',customerKey:'a'.repeat(32)};
@@ -102,14 +107,16 @@ async function downloadOrders(page,from=today,to=today){
   for(const line of lines)assert.equal(line.length,header.length);
   return lines;
 }
-const browser=await chromium.launch({channel:'chrome',headless:true});
+const browser=await chromium.launch({channel:'chrome',headless:true,args:['--mute-audio']});
 try{
   for(const [role,width] of [['admin',1440],['partner',390]]){
     // At 19:43 in Bucharest it's already tomorrow in Tokyo.
-    const page=await browser.newPage({viewport:{width,height:900},timezoneId:width===390?'Asia/Tokyo':'UTC',serviceWorkers:'block'});
+    const context=await browser.newContext({viewport:{width,height:900},timezoneId:width===390?'Asia/Tokyo':'UTC',serviceWorkers:'block'});
+    const page=await context.newPage();
     const errors=[];
     let rows=structuredClone(fixtures),syncedAt=initial,denied=false,statusDenied=false,loads=0,reads=0;
     let browserTime=initial,courierMode='ready',courierReads=0,workMode='unconfigured',workReads=0,configured=false;
+    let soundReads=0,corruptSound=false,statusReads=0;
     page.setDefaultTimeout(6000);
     page.on('pageerror',err=>errors.push(err.message));
     page.on('console',msg=>{
@@ -118,22 +125,36 @@ try{
       if(sensitive.test(msg.text()))errors.push('Private data in browser console');
     });
     await page.clock.setFixedTime(new Date(initial));
-    await page.addInitScript(()=>{
+    await context.addInitScript(()=>{
       const interval=window.setInterval.bind(window);
       window.setInterval=(cb,ms,...rest)=>{
         if(ms===15000||ms===90000){window.checkStatus=cb;window.statusInterval=ms;return 0}
         return interval(cb,ms,...rest);
       };
-      // Exercise the real Web Audio nodes but disconnect the speakers.
-      window.notes=0;
-      const start=OscillatorNode.prototype.start,connect=AudioNode.prototype.connect;
-      OscillatorNode.prototype.start=function(...args){window.notes++;return start.apply(this,args)};
-      AudioNode.prototype.connect=function(dest,...args){
-        if(dest instanceof AudioDestinationNode)return dest;
-        return connect.call(this,dest,...args);
+      // Headless tabs may all be visible. Use the same visibility signals the
+      // browser would provide, while retaining the real refresh and audio code.
+      window.setTestHidden=hidden=>{
+        if(hidden){
+          Object.defineProperty(document,'hidden',{value:true,configurable:true});
+          Object.defineProperty(document,'visibilityState',{value:'hidden',configurable:true});
+        }else{
+          delete document.hidden;
+          delete document.visibilityState;
+        }
+      };
+      // Keep the actual graph connected in muted Chrome so "ended" fires at
+      // the real end of the recording, including the spoken announcement.
+      window.alertsPlayed=[];
+      const start=AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start=function(...args){
+        const t=this.context.currentTime;
+        const note={duration:this.buffer?.duration,channels:this.buffer?.numberOfChannels,at:args[0]??t};
+        this.addEventListener('ended',()=>{note.elapsed=this.context.currentTime-t},{once:true});
+        start.apply(this,args);
+        window.alertsPlayed.push(note);
       };
     });
-    await page.route('**/*',async route=>{
+    await context.route('**/*',async route=>{
       const req=route.request(),url=new URL(req.url());
       if(url.origin===origin&&req.method()==='GET'&&url.pathname==='/api/customers')
         return route.fulfill({json:{syncedAt,report:null}});
@@ -148,8 +169,11 @@ try{
             'Cache-Control':'private, no-store'
           },body});
         }
-        if(url.pathname==='/api/status')return statusDenied?route.fulfill({status:403,body:''}):
-          route.fulfill({json:{mode:'live',running:false,syncedAt,restaurantVersion}});
+        if(url.pathname==='/api/status'){
+          statusReads++;
+          return statusDenied?route.fulfill({status:403,body:''}):
+            route.fulfill({json:{mode:'live',running:false,syncedAt,restaurantVersion}});
+        }
         if(url.pathname==='/api/couriers'){
           courierReads++;
           if(req.headers()['x-green-go']!=='1'||!req.headers().accept?.includes('application/json'))
@@ -184,6 +208,11 @@ try{
           if(denied)return route.fulfill({status:403,body:'Acces indisponibil.'});
           return route.fulfill({headers:{'Cache-Control':'private, no-store'},json:{syncedAt,restaurantVersion,rows}});
         }
+        if(url.pathname===soundPath){
+          soundReads++;
+          return route.fulfill({contentType:'audio/wav',body:corruptSound?'invalid WAV':sound,
+            headers:{'Cache-Control':'private, no-store'}});
+        }
         if(url.pathname.startsWith('/assets/')){
           const file=new URL('../cloud/public'+url.pathname,import.meta.url);
           return route.fulfill({body:readFileSync(file),contentType:url.pathname.endsWith('.png')?'image/png':'font/woff2'});
@@ -204,16 +233,10 @@ try{
     const expectNoRosterRequest=async hidden=>{
       const before=courierReads;
       await page.evaluate(async hidden=>{
-        if(hidden){
-          Object.defineProperty(document,'hidden',{value:true,configurable:true});
-          Object.defineProperty(document,'visibilityState',{value:'hidden',configurable:true});
-        }
+        if(hidden)window.setTestHidden(true);
         document.dispatchEvent(new Event('visibilitychange'));
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-        if(hidden){
-          delete document.hidden;
-          delete document.visibilityState;
-        }
+        if(hidden)window.setTestHidden(false);
       },hidden);
       assert.equal(courierReads,before,hidden?'Hidden tab requested couriers':'Another section requested couriers');
     };
@@ -251,7 +274,7 @@ try{
       }
     };
     const count=async n=>page.waitForFunction(n=>document.querySelectorAll('#live-list [data-payment]').length===n,n);
-    const notes=()=>page.evaluate(()=>window.notes);
+    const notes=()=>page.evaluate(()=>window.alertsPlayed.length);
     const showWork=async mode=>{
       workMode=mode;
       const state=mode==='unsafe'?'ready':mode;
@@ -260,7 +283,7 @@ try{
         activeTab.click()
       ]);
       await page.waitForSelector('#live-operations[data-state="'+state+'"]');
-      assert.ok(await report.isHidden()&&await audio.isHidden()&&await search.isHidden());
+      assert.ok(await report.isHidden()&&await audio.isVisible()&&await search.isHidden());
       await checkRoster();
       if(state!=='unconfigured'&&state!=='error')assert.match(await page.innerText('#subtitle'),/Actualizare la 1 min/);
       if(state!=='ready'){
@@ -389,9 +412,20 @@ try{
     assert.match(await activeTab.innerText(),/În lucru/);
     assert.match(await stripeTab.innerText(),/Plăți Stripe/);
     assert.equal(workReads,0);
+    assert.equal(soundReads,0,'Only download the recording on explicit opt-in');
+    if(role==='admin'){
+      corruptSound=true;
+      await Promise.all([page.waitForResponse(r=>r.url()===origin+soundPath),audio.click()]);
+      await page.waitForFunction(()=>!document.querySelector('#live-audio').disabled);
+      assert.equal(await audio.getAttribute('aria-pressed'),'false','Decoding failed, allow retry');
+      assert.equal(await notes(),0);
+      corruptSound=false;
+    }
     await audio.click();
     await page.waitForFunction(()=>document.querySelector('#live-audio').getAttribute('aria-pressed')==='true');
+    assert.equal(soundReads,role==='admin'?2:1);
     const beforeWork=await notes();
+    assert.equal(beforeWork,0,'Enabling alerts should not announce a fictitious order');
     await showWork('unconfigured');
     await screenshot(page,'waiting-'+width,null,true);
     await backToStripe();
@@ -471,18 +505,33 @@ try{
     await audio.click();
     await page.waitForFunction(()=>document.querySelector('#live-audio').getAttribute('aria-pressed')==='true');
     const initialNotes=await notes();
+    assert.equal(initialNotes,0);
+    const loadedSounds=soundReads;
+    // A late settlement for yesterday is outside today's active filter.
+    rows.push(payment(9,yesterday,'20:00',1250,cafe));
+    await tick(today+'T17:44:00.000Z');
+    await page.waitForFunction(()=>document.querySelector('#asof').textContent.includes('19:44'));
+    assert.equal(await payments.count(),3);
+    assert.equal(await notes(),initialNotes);
     rows.unshift(payment(7,today,'19:44',9650,bistro,{...client,net:630}));
     await tick(today+'T17:44:05.000Z');
     await count(4);
-    await page.waitForFunction(n=>window.notes>n,initialNotes);
+    await page.waitForFunction(n=>window.alertsPlayed.length>n,initialNotes);
     assert.match(await payments.first().innerText(),/96,50/);
     assert.equal(await page.locator('#live-list .live-new').count(),1);
     const newNotes=await notes();
+    assert.equal(newNotes,initialNotes+1);
     // A refund updates the same transaction. No extra row or audible alert.
     Object.assign(rows[0],{refund:9650,net:null});
     await tick(today+'T17:44:25.000Z');
     await page.waitForFunction(()=>/ramburs/i.test(document.querySelector('#live-list [data-payment]')?.innerText));
     assert.equal(await payments.count(),4);
+    await page.waitForFunction(()=>window.alertsPlayed[0]?.elapsed>0,null,{timeout:10000});
+    const playback=await page.evaluate(()=>window.alertsPlayed[0]);
+    assert.equal(playback.channels,1);
+    assert.ok(Math.abs(playback.duration-5.329)<.01,'The decoded sample must include both rings and the voice');
+    assert.ok(playback.elapsed>=playback.duration-.06,'The spoken ending must not be cut off');
+    assert.equal(soundReads,loadedSounds,'Reuse the decoded recording for new orders');
     assert.equal(await notes(),newNotes);
     assert.equal(loads,1,'Live updates should not reload the dashboard');
     await audio.click();
@@ -514,12 +563,18 @@ try{
     await checkRoster();
     assert.equal(await search.inputValue(),'');
     assert.equal(await page.locator('#live-list .live-new').count(),0);
+    assert.equal(await audio.getAttribute('aria-pressed'),'false');
+    assert.equal(await notes(),0);
+    await audio.click();
+    await page.waitForFunction(()=>document.querySelector('#live-audio').getAttribute('aria-pressed')==='true');
     // Export from page two and check that all matching payments appear exactly once.
     const oddShop={restaurantKey:'r-'+'3'.repeat(16),restaurant:'=1+2;"Cafenea"'};
     rows.unshift(...Array.from({length:20},(_,i)=>payment(100+i,today,'19:46',3000,oddShop,
       {client:'+Test Popescu',net:-125})));
     await tick(today+'T17:46:05.000Z');
     await count(20);
+    await page.waitForFunction(()=>window.alertsPlayed.length>0);
+    assert.equal(await notes(),1,'One alert for a batch of new matching payments');
     await page.click('#live-next');
     await count(5);
     const allPages=await downloadOrders(page);
@@ -528,6 +583,14 @@ try{
     assert.equal(allPages[0][3],"'"+oddShop.restaurant);
     assert.equal(allPages[0][8],'-1,25');
     assert.equal(await page.innerText('#live-page'),'2 / 2');
+    // A second update during the recording must wait for the voice to finish.
+    rows.unshift(payment(125,today,'19:46',2500,cafe));
+    await tick(today+'T17:46:07.000Z');
+    await count(6);
+    await page.waitForFunction(()=>window.alertsPlayed.length>1);
+    const alerts=await page.evaluate(()=>window.alertsPlayed);
+    assert.equal(alerts.length,2);
+    assert.ok(alerts[1].at>=alerts[0].at+alerts[0].duration);
     await payments.nth(2).click();
     await detail.waitFor({state:'visible'});
     statusDenied=true;
@@ -575,8 +638,122 @@ try{
     await count(20);
     assert.equal(reads,previousReads+1);
     assert.equal(await operations.locator('[data-work-order]').count(),0);
+    // Both the visibility listener and the regular timer must respect the
+    // opt-in. The timer must keep working after the initial transition.
+    const changeVisibility=async(hidden,expectPoll)=>{
+      const before=statusReads;
+      await page.evaluate(hidden=>{
+        window.statusBeforeVisibility=window.greenSyncStatus;
+        window.setTestHidden(hidden);
+        document.dispatchEvent(new Event('visibilitychange'));
+        if(hidden)window.checkStatus();
+      },hidden);
+      if(expectPoll){
+        await page.waitForFunction(()=>window.greenSyncStatus!==window.statusBeforeVisibility);
+        assert.equal(await page.evaluate(()=>window.statusInterval),15000);
+      }else{
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        assert.equal(statusReads,before,'Background polling requires sound on the Stripe payments view');
+      }
+    };
+    assert.equal(await audio.getAttribute('aria-pressed'),'false');
+    await changeVisibility(true,false);
+    await changeVisibility(false,true);
+    await audio.click();
+    await page.waitForFunction(()=>document.querySelector('#live-audio').getAttribute('aria-pressed')==='true');
+    await changeVisibility(true,true);
+    assert.equal(await notes(),0,'Hiding the tab must not play past orders');
+    // Two tabs with independently enabled audio share a browser profile.
+    const other=await context.newPage();
+    other.setDefaultTimeout(6000);
+    other.on('pageerror',err=>errors.push(err.message));
+    await other.goto(origin+'/#orders');
+    await other.click('#live-payments-tab');
+    await other.waitForSelector('#live-list [data-payment]');
+    await other.click('#live-audio');
+    await other.waitForSelector('#live-audio[aria-pressed=true]');
+    await other.evaluate(()=>{
+      window.statusBeforeVisibility=window.greenSyncStatus;
+      window.setTestHidden(true);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    // Let the visibility-triggered read finish with the old snapshot so only
+    // the first tab discovers the next payment, before testing the race below.
+    await other.waitForFunction(()=>window.greenSyncStatus!==window.statusBeforeVisibility);
+    const hiddenRosterReads=courierReads;
+    rows.unshift(payment(126,today,'19:47',1350,cafe));
+    await tick(today+'T17:47:05.000Z');
+    // Let playback finish and any cross-tab lock expire before testing focus.
+    await page.waitForFunction(()=>document.hidden&&window.alertsPlayed[0]?.elapsed>0,null,{timeout:10000}).catch(async error=>{
+      console.error(await Promise.all([page,other].map(p=>p.evaluate(()=>({
+        hidden:document.hidden,alerts:window.alertsPlayed,version:window.greenSyncStatus?.syncedAt,
+        audio:document.querySelector('#live-audio')?.getAttribute('aria-pressed')
+      })))));
+      throw error;
+    });
+    assert.equal(await notes(),1,'New payments must sound before returning to the tab');
+    assert.equal(courierReads,hiddenRosterReads,'Only the payment feed needs background updates');
+    const checkOther=async()=>{
+      await other.evaluate(()=>window.checkStatus());
+      await other.waitForFunction(time=>document.querySelector('#asof').textContent.includes(time),'19:'+syncedAt.slice(14,16));
+    };
+    const otherNotes=()=>other.evaluate(()=>window.alertsPlayed.length);
+    await checkOther();
+    assert.equal(await otherNotes(),0,'A slower tab must not replay a payment after the first tab finishes');
+    await changeVisibility(false,true);
+    await tick(today+'T17:48:05.000Z');
+    await page.waitForFunction(()=>document.querySelector('#asof').textContent.includes('19:48'));
+    assert.match(await payments.first().innerText(),/13,50/);
+    assert.equal(await notes(),1,'Returning to the tab and syncing again must not replay a payment');
+    // Race a foreground and a background poll on a new version.
+    rows.unshift(payment(127,today,'19:49',1650,cafe));
+    syncedAt=today+'T17:49:05.000Z';
+    await Promise.all([tick(syncedAt),checkOther()]);
+    await page.waitForFunction(()=>document.querySelector('#asof').textContent.includes('19:49'));
+    await Promise.all([page,other].map(p=>p.evaluate(()=>navigator.locks.query())));
+    assert.equal(await notes()+await otherNotes(),2,'Exactly one additional alert across both tabs');
+    await other.close();
+    await activeTab.click();
+    await page.waitForSelector('#live-operations[data-state="ready"]');
+    assert.ok(await audio.isVisible()&&await report.isHidden());
+    const beforeWorkPayment=await notes();
+    await changeVisibility(true,true);
+    rows.unshift(payment(128,today,'19:50',2400,cafe));
+    await tick(today+'T17:50:05.000Z');
+    await page.waitForFunction(n=>window.alertsPlayed.length>n,beforeWorkPayment);
+    assert.equal(await notes(),beforeWorkPayment+1,'A new payment sounds while viewing deliveries in the background');
+    await changeVisibility(false,true);
+    await stripeTab.click();
+    await count(20);
+    assert.equal(await notes(),beforeWorkPayment+1,'Switching views must not replay the payment');
+    await page.reload();
+    await page.waitForSelector('#live-operations[data-state="ready"]');
+    await audio.click();
+    await page.waitForSelector('#live-audio[aria-pressed=true]');
+    assert.equal(await notes(),0,'Starting on deliveries does not announce past orders');
+    rows.unshift(payment(129,today,'19:51',2100,cafe));
+    await tick(today+'T17:51:05.000Z');
+    await page.waitForFunction(()=>window.alertsPlayed.length===1);
+    await audio.click();
+    const preview=page.locator('#live-sound-test');
+    assert.ok(await preview.isHidden());
+    await audio.click();
+    await preview.waitFor();
+    const nPayments=rows.length,beforePreview=reads;
+    await preview.click();
+    await page.waitForFunction(()=>window.alertsPlayed[1]?.elapsed>5,null,{timeout:10000});
+    assert.equal(rows.length,nPayments);
+    assert.equal(reads,beforePreview,'Preview only plays the already decoded local sound');
+    assert.equal(await audio.getAttribute('aria-pressed'),'true');
+    await stripeTab.click();
+    for(const size of [320,375,390,412,721,981,1060,1440]){
+      await page.setViewportSize({width:size,height:900});
+      await fits(page);
+    }
+    await audio.click();
+    await changeVisibility(true,false);
     assert.deepEqual(errors,[]);
-    await page.close();
+    await context.close();
     console.log('OK · Comenzi LIVE',role,width);
   }
 }finally{await browser.close()}

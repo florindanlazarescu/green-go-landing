@@ -1,5 +1,7 @@
 // Run node cloud/prepare.mjs before this test. All outbound requests are simulated.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {setTimeout as wait} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
@@ -112,8 +114,16 @@ const contents=`
     return app.fetch(copy,env,ctx);
   }};
 `;
+const alertPath='/assets/comanda-noua.wav';
+let alertReads=0;
 const start=password=>new Miniflare(convertV4MiniflareOptions({
   compatibilityDate:'2026-06-16',outboundService,
+  serviceBindings:{ASSETS:async req=>{
+    alertReads++;
+    assert.equal(req.url,origin+alertPath);
+    assert.equal(req.headers.get('Cf-Access-Jwt-Assertion'),null);
+    return new Response(readFileSync(path('cloud/public'+alertPath)),{headers:{'Content-Type':'audio/wav'}});
+  }},
   bindings:{ACCESS_TEAM_DOMAIN:team,ACCESS_AUD:aud,STRIPE_READ_KEY:'rk_live_fake',PARTNER_EMAILS:ownerEmail+', '+partnerEmail,
     GREENGO_COURIERS_PATH:legacyPath,GREENGO_COURIERS_TOKEN:legacyToken,
     GREENGO_ADMIN_EMAIL:adminEmail,GREENGO_ADMIN_PASSWORD:password},
@@ -154,6 +164,22 @@ const send=(name,method='GET',jwt=admin)=>request(server,name,method,jwt);
 const snapshotOf=html=>JSON.parse(html.match(/const SNAPSHOT = (.+);/)[1]);
 try{
   assert.equal((await server.dispatchFetch(origin+'/')).status,403);
+  assert.equal((await server.dispatchFetch(origin+alertPath)).status,403);
+  assert.equal((await send(alertPath,'GET',unlisted)).status,403);
+  assert.equal(alertReads,0,'Denied requests must not fetch the ringtone');
+  const ringtone=readFileSync(path('assets/comanda-noua.wav'));
+  // Pin the chosen classic telephone ring followed by the Romanian voice.
+  assert.equal(createHash('sha256').update(ringtone).digest('hex'),
+    '4a337248cf551e219537c1e8eb2c8e60710daa43d485977836db4223e52433f4');
+  for(const jwt of [admin,partner]){
+    const sound=await server.dispatchFetch(origin+alertPath,{headers:{'Cf-Access-Jwt-Assertion':jwt}});
+    assert.equal(sound.status,200);
+    assert.equal(sound.headers.get('Content-Type'),'audio/wav');
+    assert.match(sound.headers.get('Cache-Control'),/private, no-store/);
+    assert.equal(sound.headers.get('CDN-Cache-Control'),'no-store');
+    assert.equal(sound.headers.get('Cross-Origin-Resource-Policy'),'same-origin');
+    assert.deepEqual(Buffer.from(await sound.arrayBuffer()),ringtone);
+  }
   for(const [name,method] of [['/','GET'],['/api/status','GET'],['/api/refresh','POST'],['/api/snapshot','GET'],['/api/orders','GET'],['/api/couriers','GET']]){
     assert.equal((await send(name,method,unlisted)).status,403);
   }
